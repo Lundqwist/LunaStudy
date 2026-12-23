@@ -6,6 +6,7 @@ A small Windows study program for certification exams, starting with Microsoft A
 
 - Random questions in sessions of 10 to 50, spread over the exam areas by their weight.
 - A wrong answer is explained at once: why your choice is wrong and what the right answer is.
+- Every question has one extra answer that is ridiculously made up.
 - Every session gets a score and a rank. Under 90 %, the whole session comes back until you pass it.
 - You are ready after 3 new sessions (or 2, your choice) at 90 % or more. Redone sessions do not count.
 - Questions can be written fresh for each session by a local model in [Ollama](https://ollama.com/download).

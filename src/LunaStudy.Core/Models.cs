@@ -13,7 +13,11 @@ public enum QuestionSource
     Generated,
 }
 
-public sealed record Option(string Text, bool Correct, string Why = "");
+public sealed record Option(string Text, bool Correct, string Why = "")
+{
+    /// <summary>A made-up joke answer, added by <see cref="SillyAnswers"/>.</summary>
+    public bool Silly { get; init; }
+}
 
 public sealed record Question
 {
