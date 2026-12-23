@@ -1,7 +1,43 @@
 # LunaStudy
 
-A small study program for certification exams, starting with Microsoft AZ-900 (Azure Fundamentals).
+A small Windows study program for certification exams, starting with Microsoft AZ-900 (Azure Fundamentals).
+
+## How it works
+
+- Random questions in sessions of 10 to 50, spread over the exam areas by their weight.
+- A wrong answer is explained at once: why your choice is wrong and what the right answer is.
+- Every session gets a score and a rank. Under 90 %, the whole session comes back until you pass it.
+- You are ready after 3 new sessions (or 2, your choice) at 90 % or more. Redone sessions do not count.
+- Questions can be written fresh for each session by a local model in [Ollama](https://ollama.com/download).
+- New research is a Markdown file you import: see [docs/FORMAT.md](docs/FORMAT.md).
+
+## Fresh questions with Ollama (optional)
+
+1. Install [Ollama](https://ollama.com/download) and start it.
+2. `ollama pull qwen3:14b` (about 9 GB, for a graphics card with 12 GB), or `ollama pull qwen3:8b`.
+3. Start LunaStudy. It finds Ollama by itself.
+
+The model writes a question, then answers it without seeing the key; questions where the two disagree
+are thrown away. A small model can still be wrong, so check Microsoft Learn when something looks odd.
+Without Ollama the program uses the questions built from the research files. Nothing leaves your computer.
+
+## Build
+
+Needs the .NET 10 SDK and the WebView2 runtime (part of Windows 11).
+
+```powershell
+dotnet test
+dotnet publish src/LunaStudy -c Release -r win-x64 --self-contained -o publish
+```
+
+Progress and imported research are kept in `%APPDATA%\LunaStudy`.
+
+## Disclaimer
+
+The questions are written for practice. They are not real exam questions, and LunaStudy is not affiliated
+with Microsoft.
 
 ## License
 
-Copyright (c) 2026 Bjarne Lundqwist. All rights reserved.
+Copyright (c) 2026 Bjarne Lundqwist. All rights reserved, including the logo.
+The Raleway font is under the SIL Open Font License ([OFL.txt](src/LunaStudy/wwwroot/fonts/OFL.txt)).
