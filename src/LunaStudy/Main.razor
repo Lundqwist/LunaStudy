@@ -1,0 +1,513 @@
+@using System.Diagnostics
+@using System.IO
+@using System.Net.Http
+@implements IDisposable
+@inject ProgressStore Store
+@inject PackLibrary Library
+@inject OllamaClient Ollama
+
+<header class="site-header">
+    <div class="site-header-inner">
+        <div class="brand">Luna<span>Study</span></div>
+        <img class="emblem" src="logo.webp" alt="" />
+    </div>
+</header>
+
+<main class="site-main">
+    @if (message is not null)
+    {
+        <div class="panel notice" role="status">@message</div>
+    }
+
+    @if (pack is null)
+    {
+        <p>No research files were found. Import one to start.</p>
+        <button @onclick="Import">Import research (.md)</button>
+    }
+    else if (screen == Screen.Home)
+    {
+        <h1>@pack.Title</h1>
+
+        <div class="panel @(Ready ? "good" : "")">
+            <div class="moons" aria-hidden="true">
+                @for (var i = 0; i < data.Settings.PassesNeeded; i++)
+                {
+                    <span class="moon @(i < progress.Passes ? "full" : "")"></span>
+                }
+            </div>
+            <p>
+                @if (Ready)
+                {
+                    <strong>You are ready: @progress.Passes sessions passed with 90 % or more. Book the exam.</strong>
+                }
+                else
+                {
+                    <span>@progress.Passes of @data.Settings.PassesNeeded test sessions passed with 90 % or more.</span>
+                }
+            </p>
+            <div class="row">
+                <button class="primary" @onclick="StartAsync">
+                    @(progress.Active is not null ? "Continue session" : progress.PendingRedo is not null ? "Redo the failed session" : "Start a session")
+                </button>
+                @if (progress.PendingRedo is not null && progress.Active is null)
+                {
+                    <span class="muted small">It must reach 90 % before a new session opens. A redo does not count as a pass.</span>
+                }
+            </div>
+        </div>
+
+        @if (ollama is { Running: false } || ollama is { Models.Count: 0 })
+        {
+            <div class="panel notice">
+                <h3>Get fresh questions with Ollama</h3>
+                @if (!ollama.Running)
+                {
+                    <p>LunaStudy can write new questions for every session with a language model that runs on your own computer.
+                        Ollama was not found. It is free, and nothing you study leaves your machine.</p>
+                    <p>1. Install and start Ollama.<br />
+                        2. Run <code>ollama pull @OllamaClient.SuggestedModel</code> (about 9 GB), or
+                        <code>ollama pull @OllamaClient.SmallModel</code> on a smaller computer.</p>
+                }
+                else
+                {
+                    <p>Ollama is running but has no model. Run <code>ollama pull @OllamaClient.SuggestedModel</code> (about 9 GB), or
+                        <code>ollama pull @OllamaClient.SmallModel</code> on a smaller computer.</p>
+                }
+                <div class="row">
+                    @if (!ollama.Running)
+                    {
+                        <button @onclick="@(() => Open(OllamaClient.DownloadUrl))">Download Ollama</button>
+                    }
+                    <button class="quiet" @onclick="CheckOllamaAsync">Check again</button>
+                </div>
+                <p class="muted small">Until then the built-in questions are used.</p>
+            </div>
+        }
+
+        <h2>Settings</h2>
+        <div class="panel">
+            <div class="row">
+                <label class="field">Research
+                    <select value="@pack.Title" @onchange="SelectPack">
+                        @foreach (var p in packs)
+                        {
+                            <option value="@p.Title">@p.Title</option>
+                        }
+                    </select>
+                </label>
+                <label class="field">Questions per session
+                    <select value="@data.Settings.QuestionsPerSession" @onchange="@(e => Change(s => s.QuestionsPerSession = Number(e)))">
+                        @foreach (var n in new[] { 10, 20, 30, 40, 50 })
+                        {
+                            <option value="@n">@n</option>
+                        }
+                    </select>
+                </label>
+                <label class="field">Passes needed
+                    <select value="@data.Settings.PassesNeeded" @onchange="@(e => Change(s => s.PassesNeeded = Number(e)))">
+                        <option value="2">2</option>
+                        <option value="3">3</option>
+                    </select>
+                </label>
+                @if (ollama is { Models.Count: > 0 })
+                {
+                    <label class="field">Questions from
+                        <select value="@(data.Settings.UseOllama ? Ollama.Model : "")" @onchange="SelectModel">
+                            @foreach (var m in ollama.Models)
+                            {
+                                <option value="@m">Ollama: @m</option>
+                            }
+                            <option value="">Built-in only</option>
+                        </select>
+                    </label>
+                }
+            </div>
+            <div class="row">
+                <button class="quiet" @onclick="Import">Import research (.md)</button>
+                <button class="quiet" @onclick="ResetProgress">@(confirmReset ? "Click again to erase all progress" : "Reset progress")</button>
+            </div>
+            @foreach (var warning in pack.Warnings)
+            {
+                <p class="muted small">@warning</p>
+            }
+        </div>
+
+        @if (progress.History.Count > 0)
+        {
+            <h2>Latest sessions</h2>
+            <table>
+                <tr><th>When</th><th>Score</th><th>Result</th></tr>
+                @foreach (var r in progress.History.AsEnumerable().Reverse().Take(10))
+                {
+                    <tr>
+                        <td>@r.When.ToString("yyyy-MM-dd HH:mm")@(r.IsRedo ? " (redo)" : "")</td>
+                        <td>@r.Correct / @r.Total (@Math.Floor(r.Percent) %)</td>
+                        <td>@(r.Passed ? "Passed" : "Not passed")</td>
+                    </tr>
+                }
+            </table>
+        }
+    }
+    else if (screen == Screen.Writing)
+    {
+        <h1>Writing your questions</h1>
+        <p>@Ollama.Model writes and then double-checks each question. This takes a few minutes, longest the first time.</p>
+        <div class="bar"><div style="width:@(100 * written / target)%"></div></div>
+        <p class="muted">@written of @target ready</p>
+        <div class="row">
+            <button @onclick="@(() => writing?.Cancel())">Start now, fill up with built-in questions</button>
+        </div>
+    }
+    else if (screen == Screen.Quiz && session is not null && shown is not null)
+    {
+        <div class="row between muted small">
+            <span>Question @(shownNumber) of @session.Questions.Count@(session.IsRedo ? " (redo)" : "")</span>
+            <span>@shown.Domain: @shown.Topic</span>
+        </div>
+        <div class="bar"><div style="width:@(100 * session.Answers.Count / session.Questions.Count)%"></div></div>
+        <p class="question">@shown.Text</p>
+        @if (shown.CorrectCount > 1)
+        {
+            <p class="muted">Choose @shown.CorrectCount answers.</p>
+        }
+        <div class="options">
+            @for (var i = 0; i < shown.Options.Count; i++)
+            {
+                var index = i;
+                var option = shown.Options[i];
+                <button class="option @OptionClass(option, index)" disabled="@(answer is not null)"
+                        aria-pressed="@(chosen.Contains(index) ? "true" : "false")" @onclick="@(() => Toggle(index))">
+                    <span class="mark">@Mark(option, index)</span><span>@option.Text</span>
+                </button>
+            }
+        </div>
+
+        @if (answer is null)
+        {
+            <div class="row between">
+                <button class="primary" disabled="@(chosen.Count != shown.CorrectCount)" @onclick="Check">Check answer</button>
+                <button class="quiet" @onclick="Home">Pause</button>
+            </div>
+        }
+        else
+        {
+            <div class="panel @(answer.Correct ? "good" : "bad")" role="status" tabindex="-1" @ref="feedback">
+                <p class="verdict">@(answer.Correct ? "Correct" : "Wrong")</p>
+                @if (!answer.Correct)
+                {
+                    <h3>What went wrong</h3>
+                    @foreach (var i in answer.Chosen.Where(i => !shown.Options[i].Correct))
+                    {
+                        <p>You chose <strong>@shown.Options[i].Text</strong>. @shown.Options[i].Why</p>
+                    }
+                    @if (answer.Chosen.All(i => shown.Options[i].Correct))
+                    {
+                        <p>Part of your answer was right, but not all of it.</p>
+                    }
+                    <h3>The correct answer</h3>
+                    @foreach (var o in shown.Options.Where(o => o.Correct))
+                    {
+                        <p><strong>@o.Text</strong></p>
+                    }
+                }
+                <p>@shown.Explanation</p>
+                @if (shown.Source == QuestionSource.Generated)
+                {
+                    <p class="muted small">Written by @Ollama.Model. Small models can be wrong: check Microsoft Learn if this looks odd.</p>
+                }
+            </div>
+            <button class="primary" @onclick="Next">@(session.Finished ? "See the result" : "Next question")</button>
+        }
+    }
+    else if (screen == Screen.Result && session is not null)
+    {
+        <h1>Session result</h1>
+        <div class="panel @(session.Passed ? "good" : "bad")">
+            <div class="score">@Math.Floor(session.Percent) %</div>
+            <p class="verdict">@Session.Rank(session.Percent)</p>
+            <p>@session.Correct of @session.Questions.Count correct. @(session.Passed
+                ? "Passed."
+                : "90 % is needed, so this whole session comes back until you pass it.")</p>
+        </div>
+        <table>
+            <tr><th>Exam area</th><th>Correct</th></tr>
+            @foreach (var (domain, right, total) in session.ByDomain())
+            {
+                <tr><td>@domain</td><td>@right / @total</td></tr>
+            }
+        </table>
+        @if (session.Answered.Any(a => !a.Answer.Correct))
+        {
+            <h2>Read these again</h2>
+            @foreach (var (q, _) in session.Answered.Where(a => !a.Answer.Correct))
+            {
+                <div class="panel">
+                    <p>@q.Text</p>
+                    <p><strong>@string.Join(" and ", q.Options.Where(o => o.Correct).Select(o => o.Text))</strong></p>
+                    <p class="muted">@q.Explanation</p>
+                </div>
+            }
+        }
+        <div class="row">
+            @if (!session.Passed)
+            {
+                <button class="primary" @onclick="StartAsync">Redo the session now</button>
+            }
+            <button @onclick="Home">Back to start</button>
+        </div>
+    }
+</main>
+
+<footer class="site-footer">lundqwist.se</footer>
+
+@code {
+    private enum Screen { Home, Writing, Quiz, Result }
+
+    private readonly Random random = new();
+    private Screen screen;
+    private SaveData data = new();
+    private List<Pack> packs = [];
+    private Pack? pack;
+    private PackProgress progress = new();
+    private OllamaStatus? ollama;
+    private string? message;
+    private bool confirmReset;
+
+    private Session? session;
+    private Question? shown;
+    private int shownNumber;
+    private Answer? answer;
+    private readonly List<int> chosen = [];
+
+    private CancellationTokenSource? writing;
+    private int written;
+    private int target = 1;
+
+    private ElementReference feedback;
+    private bool showFeedback;
+
+    private bool Ready => progress.Passes >= data.Settings.PassesNeeded;
+
+    protected override async Task OnInitializedAsync()
+    {
+        data = Store.Load();
+        message = Store.LoadWarning;
+        LoadPacks(data.Settings.Pack);
+        await CheckOllamaAsync();
+    }
+
+    private void LoadPacks(string wanted)
+    {
+        try
+        {
+            packs = Library.Load();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            message = $"The research files could not be read: {e.Message}";
+        }
+        pack = packs.FirstOrDefault(p => p.Title == wanted) ?? packs.FirstOrDefault();
+        if (pack is null) return;
+        progress = data.For(pack);
+        // The app was closed on the last answer, before the result was shown.
+        if (progress.Active is { Finished: true })
+        {
+            progress.Complete(DateTime.Now);
+            Store.Save(data);
+        }
+    }
+
+    private async Task CheckOllamaAsync()
+    {
+        ollama = await Ollama.GetStatusAsync();
+        var models = ollama.Models;
+        Ollama.Model = models.Contains(data.Settings.Model) ? data.Settings.Model
+            : models.Contains(OllamaClient.SuggestedModel) ? OllamaClient.SuggestedModel
+            : models.FirstOrDefault() ?? "";
+    }
+
+    private async Task StartAsync()
+    {
+        message = null;
+        confirmReset = false;
+        if (progress.Active is null)
+        {
+            if (progress.PendingRedo is { } redo)
+            {
+                progress.Active = Session.Create(redo, random, isRedo: true);
+            }
+            else
+            {
+                var questions = await NewQuestionsAsync();
+                if (questions.Count == 0)
+                {
+                    message = "This research file has no questions of its own. Start Ollama so they can be written.";
+                    screen = Screen.Home;
+                    return;
+                }
+                progress.Active = Session.Create(questions, random);
+            }
+            Store.Save(data);
+        }
+        session = progress.Active;
+        screen = Screen.Quiz;
+        ShowCurrent();
+    }
+
+    private async Task<List<Question>> NewQuestionsAsync()
+    {
+        var count = data.Settings.QuestionsPerSession;
+        var bank = QuestionBank.Build(pack!, random);
+        var questions = new List<Question>();
+
+        await CheckOllamaAsync();
+        if (data.Settings.UseOllama && Ollama.Model.Length > 0)
+        {
+            screen = Screen.Writing;
+            written = 0;
+            target = count;
+            StateHasChanged();
+            var ready = new List<Question>();
+            using var source = writing = new CancellationTokenSource();
+            var report = new Progress<int>(n => { written = n; StateHasChanged(); });
+            try
+            {
+                var generator = new QuestionGenerator(Ollama);
+                await Task.Run(() => generator.GenerateAsync(pack!, count, progress, random, report, source.Token, ready), source.Token);
+                if (ready.Count < count)
+                    message = $"The model managed {ready.Count} good questions; built-in ones fill the rest.";
+            }
+            catch (OperationCanceledException) when (source.IsCancellationRequested) { }
+            catch (Exception e) when (e is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+            {
+                message = $"Ollama could not write the questions, so the built-in ones are used. {e.Message}";
+            }
+            writing = null;
+            lock (ready) questions = [.. ready];
+        }
+
+        var missing = count - questions.Count;
+        if (missing > 0)
+            questions.AddRange(Selection.Pick(pack!, bank, missing, progress, random));
+        return questions;
+    }
+
+    private void ShowCurrent()
+    {
+        chosen.Clear();
+        answer = null;
+        shown = session!.Current;
+        shownNumber = session.Answers.Count + 1;
+    }
+
+    private void Toggle(int index)
+    {
+        if (chosen.Remove(index)) return;
+        if (shown!.CorrectCount == 1) chosen.Clear();
+        if (chosen.Count < shown.CorrectCount) chosen.Add(index);
+    }
+
+    private void Check()
+    {
+        if (answer is not null) return;
+        answer = session!.Submit(chosen);
+        showFeedback = true;
+        progress.Record(shown!, answer.Correct);
+        Store.Save(data);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Focusing scrolls the explanation into view, however small the window is.
+        if (!showFeedback) return;
+        showFeedback = false;
+        await feedback.FocusAsync();
+    }
+
+    private void Next()
+    {
+        if (!session!.Finished)
+        {
+            ShowCurrent();
+            return;
+        }
+        progress.Complete(DateTime.Now);
+        Store.Save(data);
+        screen = Screen.Result;
+    }
+
+    private string OptionClass(Option option, int index) =>
+        answer is null ? (chosen.Contains(index) ? "chosen" : "")
+        : option.Correct ? "right"
+        : chosen.Contains(index) ? "wrong" : "";
+
+    private string Mark(Option option, int index) =>
+        answer is null ? (chosen.Contains(index) ? "●" : "○")
+        : option.Correct ? "✓"
+        : chosen.Contains(index) ? "✗" : "";
+
+    private void Home()
+    {
+        message = null;
+        screen = Screen.Home;
+    }
+
+    private static int Number(ChangeEventArgs e) => int.Parse((string)e.Value!);
+
+    private void Change(Action<Settings> change)
+    {
+        change(data.Settings);
+        Store.Save(data);
+    }
+
+    private void SelectModel(ChangeEventArgs e)
+    {
+        var model = (string)e.Value!;
+        Change(s =>
+        {
+            s.UseOllama = model.Length > 0;
+            if (model.Length > 0) s.Model = Ollama.Model = model;
+        });
+    }
+
+    private void SelectPack(ChangeEventArgs e)
+    {
+        Change(s => s.Pack = (string)e.Value!);
+        message = null;
+        LoadPacks(data.Settings.Pack);
+    }
+
+    private void Import()
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Research files (*.md)|*.md" };
+        if (dialog.ShowDialog() != true) return;
+        try
+        {
+            var added = Library.Import(dialog.FileName);
+            Change(s => s.Pack = added.Title);
+            LoadPacks(added.Title);
+            message = $"Imported \"{added.Title}\": {QuestionBank.Build(added, random).Count} built-in questions.";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            message = e.Message;
+        }
+    }
+
+    private void ResetProgress()
+    {
+        if (!confirmReset)
+        {
+            confirmReset = true;
+            return;
+        }
+        confirmReset = false;
+        data.Packs.Remove(pack!.Title);
+        progress = data.For(pack);
+        Store.Save(data);
+    }
+
+    private static void Open(string url) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+
+    public void Dispose() => writing?.Cancel();
+}
