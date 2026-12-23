@@ -111,6 +111,22 @@ public class CoreTests
         Assert.True(session.Submit(right).Correct);
     }
 
+    [Fact]
+    public void Every_question_gets_one_silly_answer_and_a_redo_does_not_stack_them()
+    {
+        var pack = ResearchParser.Parse(RealResearch());
+        var first = Session.Create(QuestionBank.Build(pack, new Random(1)).Take(50), new Random(2));
+        var redo = Session.Create(first.Questions, new Random(3), isRedo: true);
+
+        foreach (var session in new[] { first, redo })
+        {
+            var silly = session.Questions.Select(q => Assert.Single(q.Options, o => o.Silly)).ToList();
+            Assert.All(silly, o => Assert.False(o.Correct));
+            Assert.Equal(50, silly.Select(o => o.Text).Distinct().Count());
+        }
+        Assert.Equal(first.Questions.Sum(q => q.Options.Count), redo.Questions.Sum(q => q.Options.Count));
+    }
+
     [Theory]
     [InlineData(9, true)]
     [InlineData(8, false)]

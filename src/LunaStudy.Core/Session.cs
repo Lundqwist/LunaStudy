@@ -33,7 +33,7 @@ public sealed class Session
     public static Session Create(IEnumerable<Question> questions, Random random, bool isRedo = false) => new()
     {
         IsRedo = isRedo,
-        Questions = QuestionBank.Shuffle(questions, random)
+        Questions = SillyAnswers.AddTo(QuestionBank.Shuffle(questions, random), random)
             .Select(q => q with { Options = QuestionBank.Shuffle(q.Options, random) })
             .ToList(),
     };
