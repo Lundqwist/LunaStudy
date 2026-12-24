@@ -16,6 +16,7 @@
     <ProjectReference Include="..\LunaStudy.Core\LunaStudy.Core.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Wpf" Version="10.*" />
     <Resource Include="Assets\LunaStudy.ico" />
+    <Resource Include="Assets\splash.png" />
     <Content Include="..\..\research\*.md" Link="research\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
