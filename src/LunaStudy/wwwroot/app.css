@@ -42,12 +42,14 @@ a { color: var(--gold); }
   border-bottom: 1px solid var(--gold);
 }
 .site-header-inner {
-  max-width: 52rem; margin: 0 auto; padding: 0.9rem 2rem;
+  position: relative; max-width: 52rem; margin: 0 auto; padding: 0.9rem 2rem;
   display: flex; align-items: center; justify-content: space-between; gap: 1rem;
 }
 .brand { font-size: 2rem; color: var(--gold); line-height: 1.2; }
 .brand span { color: var(--gold-soft); font-weight: 300; }
-.emblem { height: 3.5rem; width: auto; }
+.emblem { position: absolute; left: 50%; transform: translateX(-50%); height: 3.5rem; width: auto; }
+.coffee { padding: 0.35rem 0.8rem; border: 1px solid var(--gold); border-radius: 4px; font-size: 0.9rem; text-decoration: none; white-space: nowrap; }
+.coffee:hover { background: var(--gold); color: var(--navy-deep); }
 .site-main { flex: 1; width: 100%; max-width: 52rem; margin: 0 auto; padding: 2.5rem 2rem 3rem; }
 .site-footer {
   padding: 0.75rem 1rem; background: var(--navy); border-top: 1px solid var(--gold);
