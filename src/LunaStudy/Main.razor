@@ -23,7 +23,7 @@
     @if (pack is null)
     {
         <p>No research files were found. Import one to start.</p>
-        <button @onclick="Import">Import research (.md)</button>
+        <button @onclick="Import">Import research (.md, .zip)</button>
     }
     else if (screen == Screen.Home)
     {
@@ -142,7 +142,7 @@
                 }
             </div>
             <div class="row">
-                <button class="quiet" @onclick="Import">Import research (.md)</button>
+                <button class="quiet" @onclick="Import">Import research (.md, .zip)</button>
                 <button class="quiet" @onclick="ResetProgress">@(confirmReset ? "Click again to erase all progress" : "Reset progress")</button>
             </div>
             @foreach (var warning in pack.Warnings)
@@ -185,6 +185,7 @@
         </div>
         <div class="bar"><div style="width:@(100 * session.Answers.Count / session.Questions.Count)%"></div></div>
         <p class="question">@shown.Text</p>
+        <QuestionImages @key="shown" Pack="pack" Images="shown.Images" />
         @if (shown.CorrectCount > 1)
         {
             <p class="muted">Choose @shown.CorrectCount answers.</p>
@@ -260,8 +261,9 @@
             <h2>Read these again</h2>
             @foreach (var (q, _) in session.Answered.Where(a => !a.Answer.Correct))
             {
-                <div class="panel">
+                <div class="panel" @key="q">
                     <p>@q.Text</p>
+                    <QuestionImages Pack="pack" Images="q.Images" />
                     <p><strong>@string.Join(" and ", q.Options.Where(o => o.Correct).Select(o => o.Text))</strong></p>
                     <p class="muted">@q.Explanation</p>
                 </div>
@@ -514,7 +516,7 @@
 
     private void Import()
     {
-        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Research files (*.md)|*.md" };
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Research files (*.md;*.zip)|*.md;*.zip" };
         if (dialog.ShowDialog() != true) return;
         try
         {
@@ -522,8 +524,12 @@
             Change(s => s.Pack = added.Title);
             LoadPacks(added.Title);
             var found = added.Batteries.Count;
+            var images = added.ImageCount;
+            var skipped = added.SkippedQuestions;
             message = $"Imported \"{added.Title}\": {QuestionBank.Build(added, random).Count} built-in questions"
-                + (found == 0 ? "." : $", {found} {(found == 1 ? "battery" : "batteries")}.");
+                + (found == 0 ? "" : $", {found} {(found == 1 ? "battery" : "batteries")}")
+                + (images == 0 ? "." : $", {images} {(images == 1 ? "image" : "images")}.")
+                + (skipped == 0 ? "" : $" {skipped} {(skipped == 1 ? "question was" : "questions were")} skipped, see Settings.");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
         {

@@ -1,0 +1,111 @@
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+
+@* A question's images. Each can be enlarged over the whole window. Nothing here is tied to Windows. *@
+
+@foreach (var item in items)
+{
+    var description = item.Image.Description;
+    <figure class="question-image" @key="item">
+        @if (item.Source is null)
+        {
+            <p class="missing">The image is missing</p>
+        }
+        else
+        {
+            <button type="button" class="image-button" @ref="item.Button" @onclick="@(() => Open(item))"
+                    aria-label="@(description.Length > 0 ? $"Enlarge image: {description}" : "Enlarge image")">
+                <img src="@item.Source" alt="@description" @onerror="@(() => item.Source = null)" />
+            </button>
+        }
+        @if (description.Length > 0)
+        {
+            <figcaption class="muted small">@description</figcaption>
+        }
+    </figure>
+}
+
+@if (enlarged is not null)
+{
+    @* The browser keeps the focus inside a modal dialog, and Esc raises "cancel". *@
+    <dialog class="image-viewer" aria-label="Enlarged image" @ref="viewer"
+            @oncancel="Close" @oncancel:preventDefault @onclose="Close">
+        <div class="image-viewer-bar">
+            <button type="button" @onclick="ToggleSize">@(largerWidth is null ? "Larger" : "Fit to window")</button>
+            <button type="button" @onclick="Close" autofocus>Close</button>
+        </div>
+        <div class="image-viewer-stage @(largerWidth is null ? "" : "large")" tabindex="0">
+            <img src="@enlarged.Source" alt="@enlarged.Image.Description" draggable="false" @ref="picture"
+                 style="@(largerWidth is { } width ? FormattableString.Invariant($"width:{width}px") : null)" @onclick="ToggleSize" />
+        </div>
+    </dialog>
+}
+
+@code {
+    [Parameter, EditorRequired] public required Pack Pack { get; set; }
+    [Parameter, EditorRequired] public required List<PackImage> Images { get; set; }
+
+    private sealed class Item(PackImage image, string? source)
+    {
+        public PackImage Image { get; } = image;
+        /// <summary>The image as a "data:" address, or null if it is missing or cannot be drawn.</summary>
+        public string? Source { get; set; } = source;
+        public ElementReference Button;
+    }
+
+    private List<Item> items = [];
+    private Pack? loadedPack;
+    private List<PackImage>? loadedImages;
+
+    private Item? enlarged;
+    /// <summary>The width of the enlarged image in pixels, or null while it fits the window.</summary>
+    private double? largerWidth;
+    private ElementReference viewer;
+    private ElementReference picture;
+    private bool showViewer;
+    private Item? refocus;
+
+    protected override void OnParametersSet()
+    {
+        // The page is rendered often. The images are only read when they are others.
+        if (ReferenceEquals(Pack, loadedPack) && ReferenceEquals(Images, loadedImages)) return;
+        loadedPack = Pack;
+        loadedImages = Images;
+        enlarged = null;
+        items = Images.Select(i => new Item(i, Address(Pack.ReadImage(i)))).ToList();
+    }
+
+    private static string? Address(ImageData? data) =>
+        data is null ? null : $"data:{data.MediaType};base64,{Convert.ToBase64String(data.Bytes)}";
+
+    private void Open(Item item)
+    {
+        enlarged = item;
+        largerWidth = null;
+        showViewer = true;
+    }
+
+    private async Task ToggleSize() =>
+        largerWidth = largerWidth is null ? await JS.InvokeAsync<double>("lunaStudy.largerWidth", picture) : null;
+
+    private void Close()
+    {
+        if (enlarged is null) return;
+        refocus = enlarged;
+        enlarged = null;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (showViewer)
+        {
+            showViewer = false;
+            await JS.InvokeVoidAsync("lunaStudy.showModal", viewer);
+        }
+        if (refocus is { } item)
+        {
+            refocus = null;
+            await item.Button.FocusAsync(preventScroll: true);
+        }
+    }
+}
