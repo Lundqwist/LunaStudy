@@ -422,9 +422,11 @@
             var questions = await NewQuestionsAsync(from);
             if (questions is null)
             {
-                message = poolSize == 0
-                    ? "This research file has no questions of its own. Start Ollama so they can be written."
-                    : $"There are only {poolSize} questions here, and no new combination of {data.Settings.QuestionsPerSession} was found. Choose fewer questions per session, or load or make more questions.";
+                message = poolSize > 0
+                    ? $"There are only {poolSize} questions here, and no new combination of {data.Settings.QuestionsPerSession} was found. Choose fewer questions per session, or load or make more questions."
+                    : ollamaState == OllamaState.NotFound && !Device.CanInstallOllama
+                        ? "This research file has no questions of its own. A prepared file with questions is needed."
+                        : "This research file has no questions of its own. Start Ollama so they can be written.";
                 screen = Screen.Home;
                 return;
             }
