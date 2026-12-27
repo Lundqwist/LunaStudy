@@ -7,7 +7,7 @@ public static partial class BatteryDivider
 {
     private const int MaxBatteries = 8;
 
-    [GeneratedRegex(@"^\s*Battery\s+(\d{1,9})\s*$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^\s*Battery\s+([0-9]{1,9})\s*$", RegexOptions.IgnoreCase)]
     private static partial Regex NumberedName();
 
     /// <summary>The same questions in the same order, each with its battery set.</summary>
