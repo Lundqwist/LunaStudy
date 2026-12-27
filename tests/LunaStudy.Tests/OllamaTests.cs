@@ -537,14 +537,16 @@ public sealed class OllamaTests : IDisposable
                         wrong = new[] { "A", "B", "C" }.Select(t => new { text = t, why = "no" }),
                     }),
                 }
-                : new
-                {
-                    answers = prompt.Split('\n').Select(l => l.Trim()).Where(l => l.EndsWith(") Right"))
-                        .Select(l => int.Parse(l[..l.IndexOf(')')])),
-                };
+                : Approval(prompt);
             var content = System.Text.Json.JsonSerializer.Serialize(reply);
             return Reply(new StringContent(System.Text.Json.JsonSerializer.Serialize(new { message = new { content } })));
         });
+    }
+
+    private static object Approval(string prompt)
+    {
+        var right = prompt.Split('\n').Select(l => l.Trim()).Single(l => l.EndsWith(") Right"));
+        return new { quote = "Cats purr and dogs bark.", reason = "Because.", answer = int.Parse(right[..right.IndexOf(')')]) };
     }
 
     private static Task<List<Question>> Generate(OllamaClient client, List<Question> into, CancellationToken cancel = default)
@@ -565,11 +567,13 @@ public sealed class OllamaTests : IDisposable
             .GenerateAsync(pack, 8, new PackProgress(), new Random(1), null, cancel, into);
     }
 
-    // Two calls make one batch of three, so the model stops in the second or the third batch.
+    // Seven calls make one batch of three (one to write, two to check each question), so the model stops in the
+    // second or the third batch. After three calls only the first question has been checked.
     [Theory]
-    [InlineData(2, 3)]
-    [InlineData(3, 3)]
-    [InlineData(4, 6)]
+    [InlineData(3, 1)]
+    [InlineData(7, 3)]
+    [InlineData(8, 3)]
+    [InlineData(14, 6)]
     public async Task A_model_that_fails_leaves_the_questions_that_were_ready(int good, int expected)
     {
         var ready = new List<Question>();
@@ -581,9 +585,10 @@ public sealed class OllamaTests : IDisposable
     }
 
     [Theory]
-    [InlineData(2, 3)]
-    [InlineData(3, 3)]
-    [InlineData(4, 6)]
+    [InlineData(3, 1)]
+    [InlineData(7, 3)]
+    [InlineData(8, 3)]
+    [InlineData(14, 6)]
     public async Task Cancelling_a_silent_model_leaves_the_questions_that_were_ready(int good, int expected)
     {
         using var cancel = new CancellationTokenSource();
