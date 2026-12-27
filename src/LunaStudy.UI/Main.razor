@@ -55,7 +55,7 @@
             </div>
             @if (poolSize > 0 && poolSize < 3 * data.Settings.QuestionsPerSession)
             {
-                <p class="muted small">Only @poolSize questions: sessions will be much alike. More questions are needed for real variation.</p>
+                <p class="muted small">Only @Questions(poolSize): sessions will be much alike. More questions are needed for real variation.</p>
             }
         </div>
 
@@ -130,7 +130,7 @@
                             <option value="">All questions</option>
                             @foreach (var (name, size) in batteries)
                             {
-                                <option value="@name">@name (@size questions)</option>
+                                <option value="@name">@name (@Questions(size))</option>
                             }
                         </select>
                     </label>
@@ -425,7 +425,7 @@
             if (questions is null)
             {
                 message = poolSize > 0
-                    ? $"There are only {poolSize} questions here, and no new combination of {data.Settings.QuestionsPerSession} was found. Choose fewer questions per session, or load or make more questions."
+                    ? $"There {(poolSize == 1 ? "is" : "are")} only {Questions(poolSize)} here, and no new combination of {data.Settings.QuestionsPerSession} was found. Choose fewer questions per session, or load or make more questions."
                     : ollamaState == OllamaState.NotFound && !Device.CanInstallOllama
                         ? "This research file has no questions of its own. A prepared file with questions is needed."
                         : "This research file has no questions of its own. Start Ollama so they can be written.";
@@ -462,7 +462,7 @@
                 var generator = new QuestionGenerator(Ollama);
                 await Task.Run(() => generator.GenerateAsync(pack!, count, progress, random, report, source.Token, ready), source.Token);
                 if (ready.Count < count)
-                    message = $"The model managed {ready.Count} good questions; built-in ones fill the rest.";
+                    message = $"The model managed {ready.Count} good {(ready.Count == 1 ? "question" : "questions")}; built-in ones fill the rest.";
             }
             catch (OperationCanceledException) when (source.IsCancellationRequested) { }
             catch (Exception e) when (e is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
@@ -566,6 +566,8 @@
         return true;
     }
 
+    private static string Questions(int count) => $"{count} {(count == 1 ? "question" : "questions")}";
+
     private static int Number(ChangeEventArgs e) => int.Parse((string)e.Value!);
 
     private void Change(Action<Settings> change)
@@ -609,7 +611,8 @@
             var found = added.Batteries.Count;
             var images = added.ImageCount;
             var skipped = added.SkippedQuestions;
-            message = $"Imported \"{added.Title}\": {QuestionBank.Build(added, random).Count} built-in questions"
+            var builtIn = QuestionBank.Build(added, random).Count;
+            message = $"Imported \"{added.Title}\": {builtIn} built-in {(builtIn == 1 ? "question" : "questions")}"
                 + (found == 0 ? "" : $", {found} {(found == 1 ? "battery" : "batteries")}")
                 + (images == 0 ? "." : $", {images} {(images == 1 ? "image" : "images")}.")
                 + (skipped == 0 ? "" : $" {skipped} {(skipped == 1 ? "question was" : "questions were")} skipped, see Settings.");
