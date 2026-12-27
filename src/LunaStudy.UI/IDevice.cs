@@ -10,6 +10,8 @@ public interface IDevice
     /// cancelled. Throws <see cref="IOException"/>, with a message to show, if it cannot be written.</summary>
     Task<string?> SaveFileAsync(string suggestedName, byte[] data);
     Task OpenLinkAsync(string url);
+    /// <summary>Keeps the screen on, or lets it turn off as usual again.</summary>
+    void KeepScreenAwake(bool on);
 
     /// <summary>Null if the device cannot tell.</summary>
     bool? OllamaInstalled { get; }

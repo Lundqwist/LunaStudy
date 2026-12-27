@@ -31,6 +31,8 @@ public partial class MainWindow : Window
             BaseAddress = new Uri(Environment.GetEnvironmentVariable("LUNASTUDY_OLLAMA") ?? "http://127.0.0.1:11434/"),
             Timeout = TimeSpan.FromMinutes(5),
         }));
+        services.AddSingleton(new QuestionJobStore(Path.Combine(data, "question-job.json")));
+        services.AddSingleton<QuestionRun>();
         View.Services = services.BuildServiceProvider();
 
         // Keep the browser's cache out of the program folder, which may be read-only.

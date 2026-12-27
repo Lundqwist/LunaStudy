@@ -25,6 +25,8 @@ public sealed class QuestionJob
 {
     /// <summary>No new pass is started once there are this many new questions.</summary>
     public const int Target = 300;
+    /// <summary>The most times a job goes through the notes.</summary>
+    public static int MaxPasses => Kinds.Length;
     private const int PerRound = 4;
     internal const int PartSize = 2000;
     /// <summary>The times a statement is tried in a pass before it is left for the next.</summary>
@@ -53,10 +55,14 @@ public sealed class QuestionJob
         this.save = save;
         existing = pack.Questions.ToList();
         Title = pack.Title;
+        OwnBatteries = pack.Batteries;
     }
 
     /// <summary>The title of the pack the questions are made for.</summary>
     public string Title { get; }
+
+    /// <summary>The batteries the pack had from the start.</summary>
+    public IReadOnlyList<string> OwnBatteries { get; }
 
     /// <summary>The model that writes the questions, noted on each one. It can be changed before a run.</summary>
     public string Model
@@ -73,6 +79,9 @@ public sealed class QuestionJob
 
     /// <summary>The number of statements in the notes.</summary>
     public int Total => state.Parts.Sum(p => p.Statements.Count);
+
+    /// <summary>The number of statements not yet asked about at all.</summary>
+    public int Unasked => state.Pass > 1 ? 0 : Statements.Count(s => !s.Done && s.Tries == 0);
 
     /// <summary>The statements that have been asked about and never gave a question.</summary>
     public IReadOnlyList<NoteStatement> Without =>

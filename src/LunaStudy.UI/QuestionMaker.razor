@@ -1,0 +1,202 @@
+@using System.IO
+@implements IDisposable
+@inject QuestionRun Run
+@inject PackLibrary Library
+@inject IDevice Device
+
+@* Making a large pool of questions: how the run goes, and the result to save. *@
+
+@if (Run.Job is not { } job)
+{
+    <p>There are no questions being made.</p>
+    <button @onclick="OnBack">Back to start</button>
+}
+else if (Run.Running)
+{
+    var news = Run.Progress;
+    <h1>Making question batteries</h1>
+    <p><strong>@job.Title</strong></p>
+    <div class="panel" role="status">
+        @if (news is null)
+        {
+            <p>Starting @job.Model. The first questions can take a while.</p>
+        }
+        else
+        {
+            <p>Pass @news.Pass of at most @QuestionJob.MaxPasses</p>
+            <div class="bar"><div style="width:@(100 * news.Done / Math.Max(1, news.Total))%"></div></div>
+            <p>@news.Done of @news.Total statements done in this pass</p>
+            <p><strong>@Count(news.Ready, "question") ready</strong>, the goal is @news.Target</p>
+            <p class="muted">Now: @news.Topic</p>
+        }
+    </div>
+    <p>@job.Model writes and checks the questions. Each pass goes through the whole text and asks another kind of
+        question. A long text can take a long while, and the work is saved all the time.</p>
+    <p>Keep LunaStudy open and in front; the screen is kept on. If the app is closed, or the system ends it in the
+        background, you can continue from the start screen. The back button does not leave this screen: use the
+        button below.</p>
+    <div class="row">
+        <button disabled="@Run.Stopping" @onclick="Run.Stop">@(Run.Stopping ? "Stopping..." : "Stop and keep what is ready")</button>
+    </div>
+}
+else
+{
+    var result = Summary(job);
+    <h1>@(job.Finished ? "Your question batteries" : "The questions ready so far")</h1>
+    <p><strong>@job.Title</strong></p>
+    @if (result.New == 0)
+    {
+        <div class="panel notice">
+            <p>The text gave no new question that passed the check, so there is nothing to save. More source text gives
+                more.</p>
+        </div>
+    }
+    else
+    {
+        <div class="panel good">
+            <p><strong>@Count(result.New, "new question") in @Count(result.Batteries, "new battery", "new batteries").</strong></p>
+            <p>With the questions the research had, there are @Count(result.Pool, "question") to draw from:
+                @(result.Pool < QuestionsPerSession ? "not enough for one" : $"{result.Times} times a") session of @QuestionsPerSession.</p>
+        </div>
+        @if (job.Finished && result.New < QuestionJob.Target)
+        {
+            <div class="panel notice">
+                <p>This is fewer than the goal of @QuestionJob.Target. The text did not give more good questions; more
+                    source text gives more.</p>
+            </div>
+        }
+    }
+    @if (!job.Finished)
+    {
+        <div class="panel notice">
+            <p>The work was stopped before the end@(result.Unasked > 0
+                ? $", and {result.Unasked} of the {result.Total} statements in the notes have not been asked about yet"
+                : "").
+                Saving ends it: to make more first, go back and continue.</p>
+        </div>
+    }
+
+    @if (result.Without.Count > 0)
+    {
+        <p>@result.Without.Count of the @result.Total statements in the notes gave no question@(job.Finished ? "." : " so far.")</p>
+        <details>
+            <summary>Show them</summary>
+            @foreach (var topic in result.Without.GroupBy(s => s.Topic))
+            {
+                <h3>@topic.Key</h3>
+                <ul>
+                    @foreach (var statement in topic)
+                    {
+                        @* Without the Markdown signs, which would be read as part of the text. *@
+                        <li>@statement.Text.Replace("**", "").Replace("`", "")</li>
+                    }
+                </ul>
+            }
+        </details>
+    }
+
+    @if (result.New > 0)
+    {
+        <p>Saving writes a research file where you choose. The questions are also added to "@job.Title" in LunaStudy, in
+            place of the earlier version. Your progress is kept.</p>
+    }
+    @if (note is not null)
+    {
+        <div class="panel notice" role="status">@note</div>
+    }
+    <div class="row">
+        @if (result.New > 0)
+        {
+            <button class="primary" disabled="@saving" @onclick="SaveAsync">Save</button>
+        }
+        <button class="quiet" disabled="@saving" @onclick="OnBack">Back to start</button>
+    </div>
+}
+
+@code {
+    private sealed record Result(
+        int New, int Batteries, int Pool, string Times, int Total, int Unasked, IReadOnlyList<NoteStatement> Without);
+
+    [Parameter] public int QuestionsPerSession { get; set; }
+    [Parameter] public EventCallback OnBack { get; set; }
+    /// <summary>The file is saved and the job is gone. Gives the pack's title and what to tell the user.</summary>
+    [Parameter] public EventCallback<(string Title, string Message)> OnSaved { get; set; }
+
+    private Result? summary;
+    private bool saving;
+    private string? note;
+
+    // Nothing else tells this screen of news: what it is given from outside stays the same.
+    protected override void OnInitialized() => Run.Changed += Refresh;
+
+    public void Dispose() => Run.Changed -= Refresh;
+
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
+
+    /// <summary>Worked out once, when there is no run that changes the job.</summary>
+    private Result Summary(QuestionJob job)
+    {
+        if (summary is not null) return summary;
+        var pack = Run.Finish();
+        var pool = QuestionBank.Build(pack, Random.Shared).Count;
+        // Cut, not rounded, so that it never says more than there is.
+        var times = Math.Floor(10.0 * pool / QuestionsPerSession) / 10;
+        return summary = new Result(job.Ready, pack.Batteries.Except(job.OwnBatteries).Count(), pool,
+            times.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture), job.Total, job.Unasked, job.Without);
+    }
+
+    private async Task SaveAsync()
+    {
+        if (saving) return;
+        saving = true;
+        note = null;
+        try
+        {
+            var pack = Run.Finish();
+            var (extension, data) = PackFile.Write(pack);
+            var name = await Device.SaveFileAsync(pack.Title + extension, data);
+            if (name is null)
+            {
+                note = "Nothing was saved. The questions are still here.";
+                return;
+            }
+            await AddAsync(pack.Title, name, data);
+        }
+        // Writing and saving give messages that can be shown.
+        catch (Exception e) when (e is IOException or InvalidDataException)
+        {
+            note = e.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    /// <summary>Adds the saved pack to the library and throws the job away.</summary>
+    private async Task AddAsync(string title, string name, byte[] data)
+    {
+        string message;
+        try
+        {
+            Library.Import(title, data);
+            message = $"Saved as {name}. \"{title}\" in LunaStudy now has the new questions, in place of the earlier version. Your progress is kept.";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            message = $"Saved as {name}, but it could not be added to LunaStudy. Add it with \"Import research\".";
+        }
+        try
+        {
+            await Run.DeleteAsync();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            message += " The finished work could not be removed: throw it away below.";
+        }
+        await OnSaved.InvokeAsync((title, message));
+    }
+
+    private static string Count(int count, string one, string? many = null) =>
+        $"{count} {(count == 1 ? one : many ?? one + "s")}";
+}

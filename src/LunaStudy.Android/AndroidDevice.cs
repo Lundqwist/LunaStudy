@@ -120,6 +120,13 @@ public sealed class AndroidDevice : IDevice
 
     public Task OpenLinkAsync(string url) => Launcher.Default.OpenAsync(url);
 
+    public void KeepScreenAwake(bool on) => MainThread.BeginInvokeOnMainThread(() =>
+    {
+        var window = Platform.CurrentActivity?.Window;
+        if (on) window?.AddFlags(Android.Views.WindowManagerFlags.KeepScreenOn);
+        else window?.ClearFlags(Android.Views.WindowManagerFlags.KeepScreenOn);
+    });
+
     // An app cannot see what another has installed or start it. An answer from Ollama is the check.
     public bool? OllamaInstalled => null;
 

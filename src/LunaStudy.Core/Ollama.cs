@@ -14,6 +14,13 @@ public sealed record OllamaStatus(bool Running, IReadOnlyList<string> Models)
         !Running ? (installed == true ? OllamaState.NotRunning : OllamaState.NotFound)
         : Models.Count == 0 ? OllamaState.NoModel
         : OllamaState.Ready;
+
+    /// <summary>The wanted model if it is installed, otherwise the suggested one, otherwise any. Empty if there
+    /// is none.</summary>
+    public string Choose(string wanted) =>
+        Models.Contains(wanted) ? wanted
+        : Models.Contains(OllamaClient.SuggestedModel) ? OllamaClient.SuggestedModel
+        : Models.FirstOrDefault() ?? "";
 }
 
 public interface ILanguageModel
@@ -30,6 +37,9 @@ public sealed class OllamaClient(HttpClient http) : ILanguageModel
     public const string SmallModel = "qwen3:8b";
 
     public string Model { get; set; } = "";
+
+    /// <summary>A client of its own for one model, which later choices on this one do not change.</summary>
+    public OllamaClient For(string model) => new(http) { Model = model };
 
     public async Task<OllamaStatus> GetStatusAsync(CancellationToken cancel = default)
     {

@@ -5,6 +5,7 @@
 @inject ProgressStore Store
 @inject PackLibrary Library
 @inject OllamaClient Ollama
+@inject QuestionRun Run
 @inject IDevice Device
 @inject BackButton BackButton
 
@@ -19,10 +20,14 @@
 <main class="site-main">
     @if (message is not null)
     {
-        <div class="panel notice" role="status">@message</div>
+        <div class="panel notice" role="status" tabindex="-1" @ref="notice">@message</div>
     }
 
-    @if (pack is null)
+    @if (screen == Screen.Questions)
+    {
+        <QuestionMaker QuestionsPerSession="data.Settings.QuestionsPerSession" OnBack="Home" OnSaved="Saved" />
+    }
+    else if (pack is null)
     {
         <p>No research files were found. Import one to start.</p>
         <button @onclick="ImportAsync">Import research (.md, .zip)</button>
@@ -109,6 +114,55 @@
                     <button class="quiet" @onclick="CheckOllamaAsync">Check again</button>
                 </div>
                 <p class="muted small">Until then the built-in questions are used.</p>
+            </div>
+        }
+
+        @if (jobUnread)
+        {
+            <div class="panel notice">
+                <p>The saved question job could not be read. Check that there is room and that LunaStudy may open its folders.</p>
+                <div class="row">
+                    <button class="quiet" @onclick="LoadJob">Try again</button>
+                </div>
+            </div>
+        }
+        else if (Run.Job is { } job)
+        {
+            @* Without Ollama nothing about making questions is shown, but what is made can still be saved. *@
+            @if (CanMakeQuestions || job.Ready > 0)
+            {
+                <h2>Question batteries</h2>
+                <div class="panel">
+                    <p><strong>@job.Title</strong></p>
+                    <p>@Questions(job.Ready) ready. @(job.Finished ? "The work is done." : "The work stopped before the end, and is saved.")</p>
+                    <div class="row">
+                        @if (!job.Finished && CanMakeQuestions)
+                        {
+                            <button class="primary" disabled="@busy" @onclick="ContinueMakingAsync">Continue making questions</button>
+                        }
+                        @if (job.Ready > 0)
+                        {
+                            <button disabled="@busy" @onclick="ShowQuestions">Use the @(job.Ready == 1 ? "ready question" : $"{job.Ready} ready questions")</button>
+                        }
+                        else if (job.Finished)
+                        {
+                            <button disabled="@busy" @onclick="ShowQuestions">See the result</button>
+                        }
+                        <button class="quiet" disabled="@busy" @onclick="ThrowAwayAsync">@(confirmThrow ? "Click again to throw away" : "Throw away")</button>
+                    </div>
+                </div>
+            }
+        }
+        else if (CanMakeQuestions && HasNotes)
+        {
+            <h2>Question batteries</h2>
+            <div class="panel">
+                <p>Make a large pool of new questions from all the notes of this research, divided into batteries to test on.
+                    The goal is @QuestionJob.Target questions; how many there will be depends on the text.</p>
+                <div class="row">
+                    <button disabled="@busy" @onclick="MakeAsync">Make question batteries</button>
+                </div>
+                <p class="muted small">Written by @MakingModel. A long text can take a long while.</p>
             </div>
         }
 
@@ -309,7 +363,7 @@
 <footer class="site-footer">lundqwist.se</footer>
 
 @code {
-    private enum Screen { Home, Writing, Quiz, Result }
+    private enum Screen { Home, Writing, Quiz, Result, Questions }
 
     private readonly Random random = new();
     private Screen screen;
@@ -341,10 +395,22 @@
     private ElementReference feedback;
     private bool showFeedback;
 
+    private ElementReference notice;
+    private bool showNotice;
+
+    /// <summary>A question job is being started or thrown away.</summary>
+    private bool busy;
+    private bool jobUnread;
+    private bool confirmThrow;
+
     private int Passes => progress.Passes(data.Settings.PassesInARow);
     private bool Ready => Passes >= data.Settings.PassesNeeded;
     /// <summary>Whether to offer what needs Ollama.</summary>
     private bool CanMakeQuestions => ollamaState == OllamaState.Ready;
+    private bool HasNotes => pack!.Topics.Any(t => t.Notes.Length > 0);
+    /// <summary>The model a new job gets: the chosen one, or the suggested one if only built-in is chosen.</summary>
+    private string MakingModel =>
+        ollama!.Choose(data.Settings.UseOllama ? data.Settings.Model : OllamaClient.SuggestedModel);
 
     protected override async Task OnInitializedAsync()
     {
@@ -352,6 +418,14 @@
         data = Store.Load();
         message = Store.LoadWarning;
         LoadPacks(data.Settings.Pack);
+        LoadJob();
+        Run.Changed += OnRunChanged;
+        // A run goes on also when the screens are made anew, and is then shown again.
+        if (Run.Running)
+        {
+            screen = Screen.Questions;
+            Device.KeepScreenAwake(true);
+        }
         await CheckOllamaAsync();
     }
 
@@ -386,10 +460,140 @@
     {
         ollama = await Ollama.GetStatusAsync();
         ollamaState = ollama.State(Device.OllamaInstalled);
-        var models = ollama.Models;
-        Ollama.Model = models.Contains(data.Settings.Model) ? data.Settings.Model
-            : models.Contains(OllamaClient.SuggestedModel) ? OllamaClient.SuggestedModel
-            : models.FirstOrDefault() ?? "";
+        Ollama.Model = ollama.Choose(data.Settings.Model);
+    }
+
+    private void LoadJob()
+    {
+        jobUnread = !Run.TryLoad();
+        if (Run.LoadWarning is { } warning) message = warning;
+    }
+
+    private async Task MakeAsync()
+    {
+        if (busy) return;
+        busy = true;
+        message = null;
+        confirmReset = false;
+        try
+        {
+            await CheckOllamaAsync();
+            if (!CanMakeQuestions)
+            {
+                message = "Ollama does not answer, so no questions can be made now.";
+                return;
+            }
+            var model = MakingModel;
+            await Run.StartAsync(pack!, model);
+            StartRun(model);
+        }
+        catch (InvalidDataException e)
+        {
+            message = e.Message;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            message = "The work could not be started. Check that there is room on this device.";
+            LoadJob();
+        }
+        finally
+        {
+            busy = false;
+            showNotice = message is not null;
+        }
+    }
+
+    private async Task ContinueMakingAsync()
+    {
+        if (busy) return;
+        busy = true;
+        message = null;
+        confirmThrow = false;
+        await CheckOllamaAsync();
+        busy = false;
+        if (CanMakeQuestions)
+        {
+            // Another one, if the job's own is no longer installed.
+            StartRun(ollama!.Choose(Run.Job!.Model));
+            return;
+        }
+        message = "Ollama does not answer, so no questions can be made now. What is ready is kept.";
+        showNotice = true;
+    }
+
+    private void StartRun(string model)
+    {
+        Run.Run(model);
+        screen = Screen.Questions;
+        Device.KeepScreenAwake(true);
+    }
+
+    private void OnRunChanged()
+    {
+        // News during a run is for the question screen.
+        if (Run.Running) return;
+        _ = InvokeAsync(async () =>
+        {
+            Device.KeepScreenAwake(false);
+            if (screen == Screen.Questions) await RunEndedAsync();
+            StateHasChanged();
+        });
+    }
+
+    /// <summary>The result is shown when the work is done. A stopped or failed run goes back to the start.</summary>
+    private async Task RunEndedAsync()
+    {
+        if (Run.Job is not { } job || (Run.Failure is null && job.Finished)) return;
+        screen = Screen.Home;
+        message = Run.Failure
+            ?? (job.Ready == 0 ? "Stopped. No question is ready yet."
+                : $"Stopped. {Questions(job.Ready)} {(job.Ready == 1 ? "is" : "are")} ready and saved.");
+        showNotice = true;
+        // At once, so that the question screen does not show a result while Ollama is asked.
+        StateHasChanged();
+        if (Run.Failure is not null) await CheckOllamaAsync();
+    }
+
+    private void ShowQuestions()
+    {
+        message = null;
+        confirmThrow = false;
+        screen = Screen.Questions;
+    }
+
+    private async Task ThrowAwayAsync()
+    {
+        if (!confirmThrow)
+        {
+            confirmThrow = true;
+            return;
+        }
+        confirmThrow = false;
+        busy = true;
+        message = null;
+        try
+        {
+            await Run.DeleteAsync();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            message = "The saved work could not be removed. Try again.";
+            showNotice = true;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    /// <summary>The finished questions are in the library. The pack they belong to is chosen.</summary>
+    private void Saved((string Title, string Message) saved)
+    {
+        Change(s => s.Pack = saved.Title);
+        LoadPacks(saved.Title);
+        screen = Screen.Home;
+        message = saved.Message;
+        showNotice = true;
     }
 
     private async Task StartOllamaAsync()
@@ -508,10 +712,17 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        // Focusing scrolls the explanation into view, however small the window is.
-        if (!showFeedback) return;
-        showFeedback = false;
-        await feedback.FocusAsync();
+        // Focusing scrolls the explanation or the message into view, however small the window is.
+        if (showFeedback)
+        {
+            showFeedback = false;
+            await feedback.FocusAsync();
+        }
+        if (showNotice && message is not null)
+        {
+            showNotice = false;
+            await notice.FocusAsync();
+        }
     }
 
     private void Next()
@@ -543,6 +754,7 @@
     private void Home()
     {
         message = null;
+        confirmThrow = false;
         screen = Screen.Home;
     }
 
@@ -555,6 +767,8 @@
             writing?.Cancel();
             return true;
         }
+        // Neither stops a run by mistake nor leaves it going unseen. The screen says so.
+        if (screen == Screen.Questions && Run.Running) return true;
         // The last answer is given, so the session goes into the history as after "See the result".
         if (screen == Screen.Quiz && session!.Finished)
         {
@@ -645,6 +859,7 @@
     public void Dispose()
     {
         BackButton.Remove(GoBack);
+        Run.Changed -= OnRunChanged;
         writing?.Cancel();
     }
 }

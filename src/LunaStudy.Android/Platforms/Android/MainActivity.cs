@@ -66,6 +66,8 @@ public class MainActivity : MauiAppCompatActivity
     {
         // The app is closing with the screen still open.
         if (IsFinishing && saving) documentPicked?.TrySetResult(null);
+        // With no screen left, a run of question making would go on unseen. What it has made is saved.
+        if (IsFinishing) IPlatformApplication.Current?.Services.GetService<LunaStudy.Core.QuestionRun>()?.Stop();
         base.OnDestroy();
     }
 
