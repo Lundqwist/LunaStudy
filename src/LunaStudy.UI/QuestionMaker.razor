@@ -56,7 +56,7 @@ else
         <div class="panel good">
             <p><strong>@Count(result.New, "new question") in @Count(result.Batteries, "new battery", "new batteries").</strong></p>
             <p>With the questions the research had, there are @Count(result.Pool, "question") to draw from:
-                @result.Times times a session of @QuestionsPerSession.</p>
+                @(result.Pool < QuestionsPerSession ? "not enough for one" : $"{result.Times} times a") session of @QuestionsPerSession.</p>
         </div>
         @if (job.Finished && result.New < QuestionJob.Target)
         {
