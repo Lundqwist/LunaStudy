@@ -18,14 +18,21 @@ public static partial class StatementSplitter
     [GeneratedRegex(@"^\s*#{1,6}\s+(?<text>.*?)[\s#]*$")]
     private static partial Regex Heading();
 
-    [GeneratedRegex(@"^(?<indent>\s*)([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?(?<text>.*)$")]
+    // A number of more digits than three is taken for a year that a wrapped line starts with.
+    [GeneratedRegex(@"^(?<indent>\s*)([-*+]|(?<number>\d{1,3})[.)])\s+(\[[ xX]\]\s+)?(?<text>.*)$")]
     private static partial Regex ListItem();
 
-    /// <summary>A line with nothing to ask about: a code fence, a ruled line or an image.</summary>
-    [GeneratedRegex(@"^\s*(```.*|~~~.*|([-*_]\s*){3,}|\[Image(:.*)?\]|!\[.*\]\(.*\))$")]
+    [GeneratedRegex(@"^\s*(```|~~~)[^`~]*$")]
+    private static partial Regex CodeFence();
+
+    /// <summary>A line with nothing to ask about: a ruled line, or images and nothing else.</summary>
+    [GeneratedRegex(@"^\s*(([-*_]\s*){3,}|\[Image(:[^\]]*)?\]|(!\[(\\.|[^\]\\])*\]\(([^()]|\([^()]*\))*\)\s*)+)$")]
     private static partial Regex Nothing();
 
-    [GeneratedRegex(@"^\s*(([-*+]|\d+[.)])\s+)?([^:]{0,30}:\s*)?(<?https?://\S+?>?|\[[^\]]*\]\([^)]*\))\.?$")]
+    /// <summary>A link on its own, or one after a word that only says it is a link. Other text before a link is
+    /// something to ask about.</summary>
+    [GeneratedRegex(@"^\s*(([-*+]|\d+[.)])\s+)?((sources?|links?|read more|see( also)?|more|references?|källa|källor|länk|läs mer|se( även)?)\s*:\s*)?(<?https?://\S+?>?|\[[^\]]*\]\(([^()]|\([^()]*\))*\))\.?$",
+        RegexOptions.IgnoreCase)]
     private static partial Regex LinkOnly();
 
     /// <summary>The line under the header of a table.</summary>
@@ -43,9 +50,7 @@ public static partial class StatementSplitter
     /// <param name="parts">The notes of one topic, in the parts they are split into.</param>
     public static List<List<string>> Split(IReadOnlyList<string> parts)
     {
-        var reader = new Reader();
-        foreach (var (part, text) in parts.Index()) reader.Read(part, text);
-        var found = Join(reader.End());
+        var found = Join(new Reader().Read(parts));
 
         var said = found.Where(s => !s.Fact).Select(s => Words(s.Full)).ToList();
         var result = parts.Select(_ => new List<string>()).ToList();
@@ -103,25 +108,36 @@ public static partial class StatementSplitter
         private string heading = "";
         private string leadIn = "";
         private string header = "";
-        /// <summary>A lead-in that nothing has been put under yet. It is a statement if nothing is.</summary>
-        private Found? unused;
+        // What leads in to other lines is a statement of its own if nothing comes under it.
+        private Found? unusedLeadIn;
+        private Found? unusedHeader;
+        private (int Indent, Found Found)? unusedItem;
         private bool itemOpen;
+        private bool inCode;
         private int part;
 
-        public void Read(int number, string text)
+        public List<Found> Read(IReadOnlyList<string> parts)
         {
-            part = number;
-            var lines = text.ReplaceLineEndings("\n").Split('\n');
-            for (var i = 0; i < lines.Length; i++)
-                Read(lines[i].TrimEnd(), i + 1 < lines.Length ? lines[i + 1] : "");
-            // A part is the context of its statements, so none runs on into the next one.
-            EndParagraph();
-            EndItem();
-        }
-
-        public List<Found> End()
-        {
-            DropLeadIn();
+            var lines = new List<(int Part, string Text)>();
+            foreach (var (number, text) in parts.Index())
+            {
+                var split = text.ReplaceLineEndings("\n").Split('\n');
+                // The break that ends a part is not a blank line.
+                var count = split[^1].Length == 0 ? split.Length - 1 : split.Length;
+                lines.AddRange(split.Take(count).Select(line => (number, line.TrimEnd())));
+            }
+            foreach (var (i, (number, line)) in lines.Index())
+            {
+                if (number != part)
+                {
+                    // A part is the context of its statements, so none runs on into the next one.
+                    EndParagraph();
+                    EndItem();
+                    part = number;
+                }
+                Read(line, i + 1 < lines.Count ? lines[i + 1].Text : "");
+            }
+            EndAll();
             return found;
         }
 
@@ -132,13 +148,21 @@ public static partial class StatementSplitter
             {
                 EndParagraph();
                 EndItem();
-                header = "";
+                DropHeader();
             }
             else if (trimmed.StartsWith(FactMark, StringComparison.Ordinal))
             {
                 EndAll();
                 found.Add(new Found(part, "", trimmed[FactMark.Length..].Trim(), true));
             }
+            else if (CodeFence().IsMatch(line))
+            {
+                EndParagraph();
+                EndItem();
+                inCode = !inCode;
+            }
+            // In a code block a "#" starts a comment and not a heading.
+            else if (inCode) Continue(trimmed);
             else if (Heading().Match(line) is { Success: true } title)
             {
                 EndAll();
@@ -155,14 +179,29 @@ public static partial class StatementSplitter
                 EndItem();
                 var cells = string.Join(" | ", trimmed.Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
                 if (cells.Length == 0) return;
-                if (next.Contains('-') && TableRule().IsMatch(next)) header = cells;
-                else Add(Under(header), cells);
+                if (next.Contains('-') && TableRule().IsMatch(next))
+                {
+                    DropHeader();
+                    DropItem();
+                    header = cells;
+                    unusedHeader = new Found(part, "", cells);
+                }
+                else
+                {
+                    unusedHeader = null;
+                    Add(Under(header), cells);
+                }
             }
-            else if (ListItem().Match(line) is { Success: true } item)
+            else if (ListItem().Match(line) is { Success: true } item
+                // Only a list that starts at one can break into a sentence.
+                && (paragraph.Length == 0 || item.Groups["number"].Value is "" or "1"))
             {
                 EndParagraph();
                 EndItem();
+                DropHeader();
                 var indent = item.Groups["indent"].Length;
+                if (indent > unusedItem?.Indent) unusedItem = null;
+                DropItem();
                 items.RemoveAll(open => open.Indent >= indent);
                 items.Add((indent, item.Groups["text"].Value.Trim()));
                 itemOpen = true;
@@ -171,36 +210,46 @@ public static partial class StatementSplitter
             {
                 items[^1] = (items[^1].Indent, $"{items[^1].Text} {trimmed}");
             }
-            else
+            else Continue(trimmed);
+        }
+
+        /// <summary>Adds a line to the paragraph, or starts one with it.</summary>
+        private void Continue(string line)
+        {
+            if (paragraph.Length == 0)
             {
-                if (paragraph.Length == 0)
-                {
-                    DropLeadIn();
-                    items.Clear();
-                    header = "";
-                }
-                else paragraph.Append(' ');
-                paragraph.Append(trimmed);
+                DropItem();
+                DropHeader();
+                DropLeadIn();
+                items.Clear();
             }
+            else paragraph.Append(' ');
+            paragraph.Append(line);
         }
 
         /// <summary>The heading and lead-in, and what else the next statement stands under.</summary>
         private string Under(string more)
         {
-            unused = null;
+            unusedLeadIn = null;
             return string.Join(" - ", new[] { heading, leadIn.TrimEnd(':'), more }.Where(s => s.Length > 0));
         }
 
-        private void Add(string lead, string text) => found.Add(new Found(part, lead, text));
+        private void Add(string lead, string text)
+        {
+            DropItem();
+            found.Add(new Found(part, lead, text));
+        }
 
         private void EndItem()
         {
             if (!itemOpen) return;
             itemOpen = false;
-            var text = items[^1].Text;
-            // One that ends in a colon only leads in to the items under it.
-            if (text.Length == 0 || text.EndsWith(':')) return;
-            Add(Under(string.Join(" - ", items.SkipLast(1).Select(i => i.Text.TrimEnd(':')))), text);
+            var (indent, text) = items[^1];
+            if (text.Length == 0) return;
+            var lead = Under(string.Join(" - ", items.SkipLast(1).Select(i => i.Text.TrimEnd(':'))));
+            // One that ends in a colon leads in to the items under it.
+            if (text.EndsWith(':')) unusedItem = (indent, new Found(part, lead, text));
+            else Add(lead, text);
         }
 
         private void EndParagraph()
@@ -208,19 +257,31 @@ public static partial class StatementSplitter
             if (paragraph.Length == 0) return;
             var sentences = SentenceEnd().Split(paragraph.ToString()).Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
             paragraph.Clear();
-            if (sentences.Count > 0 && sentences[^1].EndsWith(':'))
-            {
-                leadIn = sentences[^1];
-                unused = new Found(part, "", leadIn);
-                sentences.RemoveAt(sentences.Count - 1);
-            }
+            var last = sentences.Count > 0 && sentences[^1].EndsWith(':') ? sentences[^1] : null;
+            if (last is not null) sentences.RemoveAt(sentences.Count - 1);
             foreach (var sentence in sentences) Add("", sentence);
+            if (last is null) return;
+            leadIn = last;
+            unusedLeadIn = new Found(part, "", last);
+        }
+
+        private void DropItem()
+        {
+            if (unusedItem is { } item) found.Add(item.Found);
+            unusedItem = null;
+        }
+
+        private void DropHeader()
+        {
+            if (unusedHeader is not null) found.Add(unusedHeader);
+            unusedHeader = null;
+            header = "";
         }
 
         private void DropLeadIn()
         {
-            if (unused is not null) found.Add(unused);
-            unused = null;
+            if (unusedLeadIn is not null) found.Add(unusedLeadIn);
+            unusedLeadIn = null;
             leadIn = "";
         }
 
@@ -228,9 +289,10 @@ public static partial class StatementSplitter
         {
             EndParagraph();
             EndItem();
+            DropItem();
+            DropHeader();
             DropLeadIn();
             items.Clear();
-            header = "";
             heading = "";
         }
     }
