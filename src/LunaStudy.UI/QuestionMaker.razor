@@ -1,4 +1,5 @@
 @using System.IO
+@implements IDisposable
 @inject QuestionRun Run
 @inject PackLibrary Library
 @inject IDevice Device
@@ -38,8 +39,9 @@ else if (Run.Running)
         <button disabled="@Run.Stopping" @onclick="Run.Stop">@(Run.Stopping ? "Stopping..." : "Stop and keep what is ready")</button>
     </div>
 }
-else if (result is not null)
+else
 {
+    var result = Summary(job);
     <h1>@(job.Finished ? "Your question batteries" : "The questions ready so far")</h1>
     <p><strong>@job.Title</strong></p>
     @if (result.New == 0)
@@ -85,7 +87,8 @@ else if (result is not null)
                 <ul>
                     @foreach (var statement in topic)
                     {
-                        <li>@statement.Text</li>
+                        @* Without the Markdown signs, which would be read as part of the text. *@
+                        <li>@statement.Text.Replace("**", "").Replace("`", "")</li>
                     }
                 </ul>
             }
@@ -119,19 +122,26 @@ else if (result is not null)
     /// <summary>The file is saved and the job is gone. Gives the pack's title and what to tell the user.</summary>
     [Parameter] public EventCallback<(string Title, string Message)> OnSaved { get; set; }
 
-    private Result? result;
+    private Result? summary;
     private bool saving;
     private string? note;
 
-    protected override void OnParametersSet()
+    // Nothing else tells this screen of news: what it is given from outside stays the same.
+    protected override void OnInitialized() => Run.Changed += Refresh;
+
+    public void Dispose() => Run.Changed -= Refresh;
+
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
+
+    /// <summary>Worked out once, when there is no run that changes the job.</summary>
+    private Result Summary(QuestionJob job)
     {
-        // Worked out once, when there is no run that changes the job.
-        if (result is not null || Run.Running || Run.Job is not { } job) return;
+        if (summary is not null) return summary;
         var pack = Run.Finish();
         var pool = QuestionBank.Build(pack, Random.Shared).Count;
         // Cut, not rounded, so that it never says more than there is.
         var times = Math.Floor(10.0 * pool / QuestionsPerSession) / 10;
-        result = new Result(job.Ready, pack.Batteries.Except(job.OwnBatteries).Count(), pool,
+        return summary = new Result(job.Ready, pack.Batteries.Except(job.OwnBatteries).Count(), pool,
             times.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture), job.Total, job.Unasked, job.Without);
     }
 

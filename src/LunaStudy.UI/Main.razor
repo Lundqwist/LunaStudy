@@ -528,15 +528,17 @@
         Device.KeepScreenAwake(true);
     }
 
-    private void OnRunChanged() => _ = InvokeAsync(async () =>
+    private void OnRunChanged()
     {
-        if (!Run.Running)
+        // News during a run is for the question screen.
+        if (Run.Running) return;
+        _ = InvokeAsync(async () =>
         {
             Device.KeepScreenAwake(false);
             if (screen == Screen.Questions) await RunEndedAsync();
-        }
-        StateHasChanged();
-    });
+            StateHasChanged();
+        });
+    }
 
     /// <summary>The result is shown when the work is done. A stopped or failed run goes back to the start.</summary>
     private async Task RunEndedAsync()
@@ -547,6 +549,8 @@
             ?? (job.Ready == 0 ? "Stopped. No question is ready yet."
                 : $"Stopped. {Questions(job.Ready)} {(job.Ready == 1 ? "is" : "are")} ready and saved.");
         showNotice = true;
+        // At once, so that the question screen does not show a result while Ollama is asked.
+        StateHasChanged();
         if (Run.Failure is not null) await CheckOllamaAsync();
     }
 
