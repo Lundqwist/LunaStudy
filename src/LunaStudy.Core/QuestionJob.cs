@@ -39,8 +39,8 @@ public sealed class QuestionJob
     /// comes first after the key points, since many notes give enough after two passes.</summary>
     private static readonly string[] Kinds =
     [
-        "Ask for the key point of the statement directly: describe it and ask which name, term or fact it is. " +
-        "No story.",
+        "Ask for the key point of the statement directly: describe it and ask which name, term or thing it is, " +
+        "with short options. Never ask which fact or which statement. No story.",
         "Write a short realistic scenario, a person or company with a need, in which the statement decides the answer.",
         "First give in \"name\" the name of the thing the statement is about, or the term or action if it names " +
         "nothing. Then ask what is true of it in a question of at most 14 words that contains that name, such as " +

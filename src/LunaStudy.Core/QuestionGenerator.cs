@@ -63,6 +63,10 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
         RegexOptions.IgnoreCase)]
     private static partial Regex SpeaksOfNotes();
 
+    /// <summary>A question about which line of the notes says something, which tests nothing.</summary>
+    [GeneratedRegex(@"\b(which|what) fact\b|\b(vilket|vilka) faktum\b", RegexOptions.IgnoreCase)]
+    private static partial Regex AsksForFact();
+
     /// <summary>The longest a name may be, and a question that asks what is true of it.</summary>
     private const int MaxNameWords = 5;
     private const int MaxNamedQuestionWords = 16;
@@ -185,7 +189,7 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
             if (named && !AsksAbout(q, name)) continue;
             // The first option of a new question is the correct one.
             var answer = new Given(name, q.Options[0].Text);
-            if (StandsOut(q) || IsRepeat(q, known) || given.Any(earlier => SameAgain(answer, earlier, named))) continue;
+            if (AsksForFact().IsMatch(q.Text) || StandsOut(q) || IsRepeat(q, known) || given.Any(earlier => SameAgain(answer, earlier, named))) continue;
             if (await AnswerCheck.CheckAsync(q, chunk, model, random, cancel) != CheckResult.Kept) continue;
             done.Add(i);
             keep(i, q, answer);
@@ -226,8 +230,11 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
         if (!named) return sameAnswer;
         string name = $" {Duplicates.Plain(now.Name)} ", other = $" {Duplicates.Plain(earlier.Name)} ";
         if (!name.Contains(other) && !other.Contains(name)) return false;
+        // The name is in most answers about a thing, so it tells nothing apart.
         var words = LongWords(now.Answer);
         var others = LongWords(earlier.Answer);
+        words.ExceptWith(LongWords(now.Name));
+        others.ExceptWith(LongWords(earlier.Name));
         var fewer = Math.Min(words.Count, others.Count);
         return sameAnswer || fewer > 0 && words.Count(others.Contains) >= 0.5 * fewer;
     }
