@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace LunaStudy.Core;
@@ -31,7 +32,7 @@ public sealed class PackLibrary(string builtInFolder, string importFolder)
     {
         var pack = ResearchParser.Parse(text, fallbackTitle);
         Require(pack);
-        Store(pack, ".md", path => File.WriteAllText(path, text));
+        Store(pack, ".md", text, File.WriteAllText);
         return pack;
     }
 
@@ -83,10 +84,10 @@ public sealed class PackLibrary(string builtInFolder, string importFolder)
         });
         Require(pack);
 
-        var target = Store(pack, "", staging =>
+        var target = Store(pack, "", text, (staging, markdown) =>
         {
             Directory.CreateDirectory(staging);
-            File.WriteAllText(Path.Combine(staging, PackFile.MarkdownName), text);
+            File.WriteAllText(Path.Combine(staging, PackFile.MarkdownName), markdown);
             foreach (var (file, bytes) in used)
             {
                 var path = Path.Combine(staging, file);
@@ -107,24 +108,25 @@ public sealed class PackLibrary(string builtInFolder, string importFolder)
 
     /// <summary>Writes a pack under a temporary name, then puts it in place of any earlier one with the same
     /// title. If anything fails, the earlier one stays.</summary>
-    private string Store(Pack pack, string extension, Action<string> write)
+    /// <param name="write">Writes the pack to the path it is given, with the research text it is given.</param>
+    private string Store(Pack pack, string extension, string text, Action<string, string> write)
     {
         Directory.CreateDirectory(importFolder);
-        var name = string.Concat(pack.Title.Split(Path.GetInvalidFileNameChars())).Trim(' ', '.');
-        if (name.Length == 0) name = "pack";
-        var target = Path.Combine(importFolder, name + extension);
         var staging = Path.Combine(importFolder, Incoming + Guid.NewGuid().ToString("N"));
         var moved = new List<(string From, string To)>();
         try
         {
-            write(staging);
-
             var earlier = Entries(importFolder)
                 .Where(e => Read(e, images: false).Title.Equals(pack.Title, StringComparison.OrdinalIgnoreCase))
-                .Concat(new[] { Path.Combine(importFolder, name), Path.Combine(importFolder, name + ".md") }
-                    .Where(Path.Exists))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
+            var name = FreeName(pack.Title, earlier);
+            // A title taken from the file name is read back from the stored name. Written into the file, it stays
+            // when the two differ. Last, so that the line numbers in warnings are the same.
+            if (name != pack.Title && ResearchParser.Parse(text, "").Title.Length == 0)
+                text += $"\n# {pack.Title.ReplaceLineEndings(" ")}\n";
+            var target = Path.Combine(importFolder, name + extension);
+            write(staging, text);
+
             foreach (var entry in earlier)
             {
                 var aside = Path.Combine(importFolder, Outgoing + Guid.NewGuid().ToString("N"));
@@ -133,6 +135,8 @@ public sealed class PackLibrary(string builtInFolder, string importFolder)
                 moved.Add((entry, aside));
             }
             Directory.Move(staging, target);
+            foreach (var (_, to) in moved) Delete(to);
+            return target;
         }
         catch
         {
@@ -140,8 +144,25 @@ public sealed class PackLibrary(string builtInFolder, string importFolder)
             Delete(staging);
             throw;
         }
-        foreach (var (_, to) in moved) Delete(to);
-        return target;
+    }
+
+    /// <summary>A file name for a title that no other pack has. A short hash of the title is added when the
+    /// name cannot be the title as it is, or is taken.</summary>
+    /// <param name="earlier">The packs about to be replaced. Their names are free.</param>
+    private string FreeName(string title, List<string> earlier)
+    {
+        var name = PackFile.FileName(title);
+        // Both forms are checked, so that a folder and a file never share a name.
+        bool Taken(string candidate) => new[] { candidate, candidate + ".md" }
+            .Select(n => Path.Combine(importFolder, n))
+            .Any(p => Path.Exists(p) && !earlier.Contains(p, StringComparer.OrdinalIgnoreCase));
+        if (name == title && !Taken(name)) return name;
+
+        // Titles that differ only in letter case are the same pack.
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(title.ToUpperInvariant())))[..8];
+        var result = $"{name} {hash}";
+        for (var i = 2; Taken(result); i++) result = $"{name} {hash} {i}";
+        return result;
     }
 
     /// <summary>Removes a leftover. Failing to is harmless, since it is never loaded.</summary>

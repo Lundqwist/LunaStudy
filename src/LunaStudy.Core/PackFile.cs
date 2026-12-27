@@ -10,10 +10,11 @@ public static partial class PackFile
 {
     public const int MaxImageBytes = 10 * 1024 * 1024;
     public const int MaxUnpackedBytes = 100 * 1024 * 1024;
+    private const int MaxNameLength = 80;
     /// <summary>The research file in a written zip and in an imported pack folder.</summary>
     internal const string MarkdownName = "pack.md";
 
-    [GeneratedRegex(@"^(CON|PRN|AUX|NUL|COM\d|LPT\d)(\.|$)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(COM|LPT)[\d¹²³]) *(\.|$)", RegexOptions.IgnoreCase)]
     private static partial Regex DeviceName();
 
     /// <summary>The file ending and the bytes: ".md" for a pack without images, ".zip" with them.</summary>
@@ -42,6 +43,21 @@ public static partial class PackFile
             }
         }
         return (".zip", file.ToArray());
+    }
+
+    /// <summary>A title as a file name that Windows allows: no forbidden or reserved names, and short enough to
+    /// leave room for the folders under it.</summary>
+    internal static string FileName(string title)
+    {
+        var name = string.Concat(title.Where(c => !char.IsControl(c) && "<>:\"/\\|?*".IndexOf(c) < 0)).Trim(' ', '.');
+        if (name.Length > MaxNameLength)
+        {
+            // Not between the two halves of one character.
+            var length = char.IsHighSurrogate(name[MaxNameLength - 1]) ? MaxNameLength - 1 : MaxNameLength;
+            name = name[..length].TrimEnd(' ', '.');
+        }
+        if (name.Length == 0) return "pack";
+        return DeviceName().IsMatch(name) ? "_" + name : name;
     }
 
     /// <summary>Whether a relative path stays inside its folder, on Windows as well as elsewhere.</summary>
