@@ -1,4 +1,5 @@
 using Android.App;
+using Android.Content;
 using Android.Content.PM;
 using Android.OS;
 using Android.Window;
@@ -18,9 +19,60 @@ public class MainActivity : MauiAppCompatActivity
     /// <summary>Done when the system's start screen no longer covers the app. Android 12 and later tell.</summary>
     public static Task StartScreenGone => startScreenGone.Task;
 
+    private const int CreateDocumentRequest = 1001;
+
+    // Static, so that the answer reaches the caller also if Android has made a new activity meanwhile.
+    private static TaskCompletionSource<Android.Net.Uri?>? documentPicked;
+
+    // Whether this activity, or the one it replaced, has the screen open. There can be a second activity on top.
+    private const string SavingKey = "saving";
+    private bool saving;
+
+    /// <summary>Opens the system's screen for saving a new file. The place picked, or null when cancelled.</summary>
+    public Task<Android.Net.Uri?> CreateDocumentAsync(string name, string mimeType)
+    {
+        // Nobody is left waiting for an earlier screen.
+        documentPicked?.TrySetResult(null);
+        documentPicked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var intent = new Intent(Intent.ActionCreateDocument);
+        intent.AddCategory(Intent.CategoryOpenable);
+        intent.SetType(mimeType);
+        intent.PutExtra(Intent.ExtraTitle, name);
+        StartActivityForResult(intent, CreateDocumentRequest);
+        saving = true;
+        return documentPicked.Task;
+    }
+
+    protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
+    {
+        base.OnActivityResult(requestCode, resultCode, data);
+        if (requestCode != CreateDocumentRequest) return;
+        saving = false;
+        var place = resultCode == Result.Ok ? data?.Data : null;
+        if (documentPicked is { } waiting)
+            waiting.TrySetResult(place);
+        // Android ended the app while the screen was open, and has now started it again.
+        else
+            _ = AndroidDevice.SaveAfterRestartAsync(place);
+    }
+
+    protected override void OnSaveInstanceState(Bundle outState)
+    {
+        base.OnSaveInstanceState(outState);
+        outState.PutBoolean(SavingKey, saving);
+    }
+
+    protected override void OnDestroy()
+    {
+        // The app is closing with the screen still open.
+        if (IsFinishing && saving) documentPicked?.TrySetResult(null);
+        base.OnDestroy();
+    }
+
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         startScreenGone = new();
+        saving = savedInstanceState?.GetBoolean(SavingKey) ?? false;
         if (OperatingSystem.IsAndroidVersionAtLeast(31))
             SplashScreen.SetOnExitAnimationListener(new StartScreenExit());
         else
