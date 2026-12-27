@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -27,6 +28,10 @@ public sealed record Question
     public required List<Option> Options { get; init; }
     public string Explanation { get; init; } = "";
     public QuestionSource Source { get; init; }
+    /// <summary>The battery the question belongs to, or empty.</summary>
+    public string Battery { get; init; } = "";
+    /// <summary>The model that wrote the question, or empty.</summary>
+    public string WrittenBy { get; init; } = "";
 
     public int CorrectCount => Options.Count(o => o.Correct);
 
@@ -56,9 +61,18 @@ public sealed class Domain
 public sealed class Pack
 {
     public string Title { get; set; } = "";
+    /// <summary>Text between the title and the first area, such as source links.</summary>
+    public string Intro { get; set; } = "";
     public List<Domain> Domains { get; } = [];
     public List<string> Warnings { get; } = [];
 
     public IEnumerable<Topic> Topics => Domains.SelectMany(d => d.Topics);
     public IEnumerable<Question> Questions => Topics.SelectMany(t => t.Questions);
+
+    /// <summary>The battery names, with "Battery 10" after "Battery 9".</summary>
+    public IReadOnlyList<string> Batteries => Questions.Select(q => q.Battery)
+        .Where(b => b.Length > 0)
+        .Distinct()
+        .Order(StringComparer.Create(CultureInfo.InvariantCulture, CompareOptions.NumericOrdering))
+        .ToList();
 }
