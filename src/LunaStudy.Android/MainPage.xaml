@@ -15,7 +15,9 @@
         <!-- At start: the Lundqwist emblem, as on Windows. Its own background is a lighter blue than the app's, so
              the edges outside the motif fade into the navy around it. -->
         <Grid x:Name="Intro" BackgroundColor="#081428">
+            <!-- Not shown until it has been given its size. -->
             <Grid x:Name="Emblem" HorizontalOptions="Center" VerticalOptions="Center"
+                  Opacity="0" WidthRequest="0" HeightRequest="0"
                   ColumnDefinitions="8*,84*,8*" RowDefinitions="9*,73*,18*">
                 <Image Source="lundqwist_emblem.png" Aspect="AspectFit" Grid.RowSpan="3" Grid.ColumnSpan="3"
                        SemanticProperties.Description="Lundqwist" />
