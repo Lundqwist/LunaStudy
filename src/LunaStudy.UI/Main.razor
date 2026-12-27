@@ -1,3 +1,4 @@
+@using System.Diagnostics
 @using System.IO
 @using System.Net.Http
 @implements IDisposable
@@ -57,11 +58,11 @@
             }
         </div>
 
-        @if (ollama is { Running: false } || ollama is { Models.Count: 0 })
+        @if (ollamaState == OllamaState.NotFound)
         {
             <div class="panel notice">
-                <h3>Get fresh questions with Ollama</h3>
-                @if (!ollama.Running)
+                <h3>Test-only mode</h3>
+                @if (Device.CanInstallOllama)
                 {
                     <p>LunaStudy can write new questions for every session with a language model that runs on your own computer.
                         Ollama was not found. It is free, and nothing you study leaves your machine.</p>
@@ -71,14 +72,39 @@
                 }
                 else
                 {
-                    <p>Ollama is running but has no model. Run <code>ollama pull @OllamaClient.SuggestedModel</code> (about 9 GB), or
-                        <code>ollama pull @OllamaClient.SmallModel</code> on a smaller computer.</p>
+                    <p>Making questions needs Ollama on this device.</p>
                 }
                 <div class="row">
-                    @if (!ollama.Running)
+                    @if (Device.CanInstallOllama)
                     {
                         <button @onclick="@(() => Open(OllamaClient.DownloadUrl))">Download Ollama</button>
                     }
+                    <button class="quiet" @onclick="CheckOllamaAsync">Check again</button>
+                </div>
+                @if (Device.CanInstallOllama)
+                {
+                    <p class="muted small">Until then the built-in questions are used.</p>
+                }
+            </div>
+        }
+        else if (ollamaState == OllamaState.NotRunning)
+        {
+            <div class="panel notice">
+                <h3>Ollama is installed but not running</h3>
+                <div class="row">
+                    <button disabled="@starting" @onclick="StartOllamaAsync">@(starting ? "Starting Ollama..." : "Start Ollama")</button>
+                    <button class="quiet" @onclick="CheckOllamaAsync">Check again</button>
+                </div>
+                <p class="muted small">Until then the built-in questions are used.</p>
+            </div>
+        }
+        else if (ollamaState == OllamaState.NoModel)
+        {
+            <div class="panel notice">
+                <h3>Get fresh questions with Ollama</h3>
+                <p>Ollama is running but has no model. Run <code>ollama pull @OllamaClient.SuggestedModel</code> (about 9 GB), or
+                    <code>ollama pull @OllamaClient.SmallModel</code> on a smaller computer.</p>
+                <div class="row">
                     <button class="quiet" @onclick="CheckOllamaAsync">Check again</button>
                 </div>
                 <p class="muted small">Until then the built-in questions are used.</p>
@@ -128,7 +154,7 @@
                         <option value="row">In a row</option>
                     </select>
                 </label>
-                @if (ollama is { Models.Count: > 0 })
+                @if (CanMakeQuestions && ollama is not null)
                 {
                     <label class="field">Questions from
                         <select value="@(data.Settings.UseOllama ? Ollama.Model : "")" @onchange="SelectModel">
@@ -295,6 +321,9 @@
     private string battery = "";
     private PackProgress progress = new();
     private OllamaStatus? ollama;
+    /// <summary>Null until Ollama has been asked the first time.</summary>
+    private OllamaState? ollamaState;
+    private bool starting;
     private string? message;
     private bool confirmReset;
 
@@ -313,6 +342,8 @@
 
     private int Passes => progress.Passes(data.Settings.PassesInARow);
     private bool Ready => Passes >= data.Settings.PassesNeeded;
+    /// <summary>Whether to offer what needs Ollama.</summary>
+    private bool CanMakeQuestions => ollamaState == OllamaState.Ready;
 
     protected override async Task OnInitializedAsync()
     {
@@ -352,10 +383,33 @@
     private async Task CheckOllamaAsync()
     {
         ollama = await Ollama.GetStatusAsync();
+        ollamaState = ollama.State(Device.OllamaInstalled);
         var models = ollama.Models;
         Ollama.Model = models.Contains(data.Settings.Model) ? data.Settings.Model
             : models.Contains(OllamaClient.SuggestedModel) ? OllamaClient.SuggestedModel
             : models.FirstOrDefault() ?? "";
+    }
+
+    private async Task StartOllamaAsync()
+    {
+        message = null;
+        if (!await Device.StartOllamaAsync())
+        {
+            message = "Ollama could not be started. Start it yourself, then click \"Check again\".";
+            return;
+        }
+        starting = true;
+        var waited = Stopwatch.StartNew();
+        do
+        {
+            StateHasChanged();
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            await CheckOllamaAsync();
+        }
+        while (ollamaState == OllamaState.NotRunning && waited.Elapsed < TimeSpan.FromSeconds(20));
+        starting = false;
+        if (ollamaState == OllamaState.NotRunning && screen == Screen.Home)
+            message = "Ollama did not answer within 20 seconds. Wait a little, then click \"Check again\".";
     }
 
     private async Task StartAsync()

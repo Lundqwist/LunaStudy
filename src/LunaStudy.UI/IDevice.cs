@@ -7,4 +7,10 @@ public interface IDevice
 {
     Task<PickedFile?> PickResearchAsync();   // null when cancelled
     Task OpenLinkAsync(string url);
+
+    /// <summary>Null if the device cannot tell.</summary>
+    bool? OllamaInstalled { get; }
+    bool CanInstallOllama { get; }
+    /// <summary>Starts an installed Ollama. False if it could not be started.</summary>
+    Task<bool> StartOllamaAsync();
 }
