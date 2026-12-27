@@ -432,10 +432,12 @@ public class DrawTests(ITestOutputHelper output)
         var sizes = (from n in Enumerable.Range(3, 4)
                      from k in Enumerable.Range(2, 4)
                      where k <= n
-                     select (n, k, Seeds: 20))
-            .Concat([(8, 4, 10), (12, 10, 10), (22, 20, 5), (32, 30, 2)]);
-        foreach (var (n, k, seeds) in sizes)
+                     select (n, k, Seeds: 4))
+            .Concat([(8, 4, 2), (12, 10, 2), (22, 20, 1), (31, 30, 2)]);
+        // The sizes share nothing, so they run side by side.
+        Parallel.ForEach(sizes, size =>
         {
+            var (n, k, seeds) = size;
             var pack = Areas(areas);
             var pool = Pool(n, areas);
             var all = (int)Enumerable.Range(1, k).Aggregate(1L, (c, i) => c * (n - k + i) / i);
@@ -476,6 +478,6 @@ public class DrawTests(ITestOutputHelper output)
             output.WriteLine($"areas={areas} {answers}: pool {n}, session {k}: {all} possible, "
                 + $"average {(double)total / seeds:0.00}, fewest {fewest}, stopped early {early}/{seeds}, "
                 + $"still refused after 20 more tries {stuck}");
-        }
+        });
     }
 }

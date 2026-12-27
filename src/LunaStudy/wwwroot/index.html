@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <!-- Nothing is loaded from the internet. Images come from the app or as data: addresses, and the
+       progress bars need inline styles. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'" />
   <title>LunaStudy</title>
   <base href="/" />
   <link rel="stylesheet" href="app.css" />
@@ -10,5 +13,6 @@
   <div id="root"></div>
   <div id="blazor-error-ui">Something went wrong. Close LunaStudy and open it again; your progress is saved after every answer.</div>
   <script src="_framework/blazor.webview.js"></script>
+  <script src="viewer.js"></script>
 </body>
 </html>

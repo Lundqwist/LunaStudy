@@ -14,7 +14,9 @@ A small Windows study program for certification exams, starting with Microsoft A
 - You are ready after 3 sessions (or 2, your choice) at 90 % or more. "Count passes" chooses how they are
   counted: in total, where a failed session takes nothing away, or in a row, where it sets the count back to 0.
 - Questions can be written fresh for each session by a local model in [Ollama](https://ollama.com/download).
-- New research is a Markdown file you import: see [docs/FORMAT.md](docs/FORMAT.md).
+- New research is a Markdown file you import, or a zip of it with images: see [docs/FORMAT.md](docs/FORMAT.md).
+- Questions can be based on graphs and pictures. Tap or click one, or press Enter on it, to enlarge it; Esc or
+  "Close" goes back.
 
 ## Fresh questions with Ollama (optional)
 

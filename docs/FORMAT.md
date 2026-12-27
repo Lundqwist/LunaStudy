@@ -1,7 +1,8 @@
 # Research file format
 
-LunaStudy studies from Markdown files. Import one with **Import research (.md)**. A file with the same
+LunaStudy studies from Markdown files. Import one with **Import research (.md, .zip)**. A file with the same
 title as an existing one replaces it. [`research/AZ-900.md`](../research/AZ-900.md) is a full example.
+Research with images is one zip file, see [Images](#images).
 
 ## Layout
 
@@ -43,6 +44,41 @@ Written by: qwen3:14b
 - Question, option, reason and explanation texts are one line each.
 - Term questions need at least three terms in the same exam area.
 - Questions that break these rules are skipped, and the app says which line.
+
+## Images
+
+A question or the notes can show images. An image is a line of its own with the usual Markdown:
+
+```markdown
+#### Q: In which month were sales highest?
+![Bar chart of sales per month](images/sales.png)
+- [x] May
+- [ ] June
+> The bar for May is the tallest.
+```
+
+- In a question, put image lines between the question text and the first option. Several are allowed.
+- The text in `[ ]` describes the image. It must not give the answer away: write "Bar chart of sales per
+  month", not "Chart showing that sales peak in May". Put a backslash before a `]` in it.
+- An image line in the notes stays part of the notes. Images in the introduction are not read.
+- Types: png, jpg, gif, webp and svg, told by both the file ending and the content.
+- The path is relative to the `.md` file, with `/` between folders. It cannot lead out of that folder, and
+  addresses such as `https:` or `data:` are not fetched.
+
+Zip the `.md` together with its images, and import the zip:
+
+```
+exam.zip
+  exam.md
+  images/sales.png
+```
+
+- A zip holds exactly one `.md`, at the top or in a single folder.
+- An image can be at most 10 MB, and what is used from the zip at most 100 MB unpacked.
+- A question with an image that is missing or broken is skipped, and the app says which line. A plain `.md`
+  with image lines has no images to show, so the same happens there.
+- Two questions with the same text and answers but different images are different questions. Renaming an
+  image file does not change the question.
 
 ## What gives good questions
 
