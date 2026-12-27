@@ -39,6 +39,8 @@ public static partial class ResearchWriter
         {
             Line("");
             Line($"#### Q: {OneLine(question.Text)}");
+            foreach (var image in question.Images)
+                Line($"![{OneLine(image.Description).Replace("\\", "\\\\").Replace("]", "\\]")}]({image.File})");
             // The made-up answers belong to a session, not to the research.
             foreach (var option in question.Options.Where(o => !o.Silly))
             {

@@ -21,9 +21,20 @@ public static partial class ResearchParser
     [GeneratedRegex(@"^\\+#")]
     private static partial Regex EscapedHash();
 
-    public static Pack Parse(string markdown, string fallbackTitle = "Study pack")
+    /// <summary>A line that is only an image. A "]" in the description has a backslash before it.</summary>
+    [GeneratedRegex(@"^\s*!\[(?<alt>(?:\\.|[^\\])*?)\]\(\s*(?<path><[^>]*>|.+?)(\s+""[^""]*"")?\s*\)$")]
+    private static partial Regex ImageLine();
+
+    [GeneratedRegex(@"\\([\[\]\\])")]
+    private static partial Regex EscapedInDescription();
+
+    /// <param name="images">Gives the bytes of an image file, or null. Without it no image is found.</param>
+    public static Pack Parse(string markdown, string fallbackTitle = "Study pack", Func<string, byte[]?>? images = null)
     {
         var pack = new Pack();
+        if (images is not null) pack.ImageSource = images;
+        // Each file is read and checked once, however many lines show it.
+        var checkedFiles = new Dictionary<string, (string Hash, string? Problem)>(StringComparer.Ordinal);
         Domain? domain = null;
         Topic? topic = null;
         Draft? draft = null;
@@ -71,7 +82,14 @@ public static partial class ResearchParser
             }
             else if (draft is not null)
             {
-                draft.Read(line);
+                var image = ImageLine().Match(line);
+                if (!image.Success) draft.Read(line);
+                else
+                {
+                    var (found, problem) = ReadImageLine(image);
+                    if (found is not null) draft.Images.Add(found);
+                    else draft.ImageProblems.Add((i + 1, problem));
+                }
             }
             else if (domain is null)
             {
@@ -91,6 +109,13 @@ public static partial class ResearchParser
                     for (var b = 0; b < blanks; b++) topic.Notes.AppendLine();
                 blanks = 0;
                 topic.Notes.AppendLine(Unescape(line));
+                var image = ImageLine().Match(line);
+                if (image.Success)
+                {
+                    var (found, problem) = ReadImageLine(image);
+                    if (found is not null) topic.Images.Add(found);
+                    else pack.Warnings.Add($"Line {i + 1}: {problem}.");
+                }
             }
         }
 
@@ -103,6 +128,22 @@ public static partial class ResearchParser
         return pack;
 
         static string Unescape(string line) => EscapedHash().IsMatch(line) ? line[1..] : line;
+
+        (PackImage? Image, string Problem) ReadImageLine(Match line)
+        {
+            var file = line.Groups["path"].Value.Trim('<', '>').Trim();
+            while (file.StartsWith("./")) file = file[2..];
+            if (!checkedFiles.TryGetValue(file, out var result))
+                checkedFiles[file] = result = PackFile.Check(file, pack.ImageSource);
+            if (result.Problem is not null)
+            {
+                // An address can be very long, such as a whole image after "data:".
+                var name = file.Length > 80 ? file[..80] + "..." : file;
+                return (null, $"the image \"{name}\" {result.Problem}");
+            }
+            var description = EscapedInDescription().Replace(line.Groups["alt"].Value, "$1").Trim();
+            return (new PackImage(file, description, result.Hash), "");
+        }
 
         Topic AddTopic(string name)
         {
@@ -129,6 +170,15 @@ public static partial class ResearchParser
             {
                 pack.Warnings.Add($"Line {d.Line}: skipped \"{d.Text}\". A question needs at least two options, " +
                                   "one marked [x] and one marked [ ].");
+                pack.SkippedQuestions++;
+                return;
+            }
+            // Without its image the question may be impossible to answer.
+            if (d.ImageProblems.Count > 0)
+            {
+                foreach (var (at, problem) in d.ImageProblems)
+                    pack.Warnings.Add($"Line {at}: skipped \"{d.Text}\", since {problem}.");
+                pack.SkippedQuestions++;
                 return;
             }
             topic.Questions.Add(new Question
@@ -141,6 +191,7 @@ public static partial class ResearchParser
                 Source = QuestionSource.Written,
                 Battery = d.Battery,
                 WrittenBy = d.WrittenBy,
+                Images = d.Images,
             });
         }
     }
@@ -153,6 +204,8 @@ public static partial class ResearchParser
         public List<string> Explanation { get; } = [];
         public string Battery { get; private set; } = "";
         public string WrittenBy { get; private set; } = "";
+        public List<PackImage> Images { get; } = [];
+        public List<(int Line, string Problem)> ImageProblems { get; } = [];
 
         public void Read(string line)
         {
