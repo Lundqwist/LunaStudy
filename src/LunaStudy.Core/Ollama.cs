@@ -38,7 +38,7 @@ public sealed class OllamaClient(HttpClient http) : ILanguageModel
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
             timeout.CancelAfter(TimeSpan.FromSeconds(3));
             var tags = await http.GetFromJsonAsync<Tags>("api/tags", timeout.Token);
-            var models = tags?.Models.Select(m => m.Name)
+            var models = tags?.Models?.Select(m => m.Name)
                 .Where(n => !n.Contains("embed", StringComparison.OrdinalIgnoreCase))
                 .Order().ToList() ?? [];
             return new OllamaStatus(true, models);
@@ -72,7 +72,7 @@ public sealed class OllamaClient(HttpClient http) : ILanguageModel
         return chat?.Message.Content ?? "";
     }
 
-    private sealed record Tags([property: JsonPropertyName("models")] List<Tag> Models);
+    private sealed record Tags([property: JsonPropertyName("models")] List<Tag>? Models);
     private sealed record Tag([property: JsonPropertyName("name")] string Name);
     private sealed record Chat([property: JsonPropertyName("message")] Message Message);
     private sealed record Message([property: JsonPropertyName("content")] string Content);
