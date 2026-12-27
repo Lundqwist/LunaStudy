@@ -132,6 +132,10 @@ button.option.wrong { border-color: var(--wrong); box-shadow: inset 0 0 0 1px va
 .good .verdict { color: var(--right); }
 .bad .verdict { color: var(--wrong); }
 
+/* Long words, as in Swedish, and long titles must not widen the page. */
+h1, h2, .panel, summary, li { overflow-wrap: anywhere; }
+summary { cursor: pointer; color: var(--gold); padding: 0.6rem 0; }
+
 .score { font-size: 3.5rem; font-weight: 300; line-height: 1.1; color: var(--text); }
 
 table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }

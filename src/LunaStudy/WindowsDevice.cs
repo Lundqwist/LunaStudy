@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
 using LunaStudy.Core;
 using LunaStudy.UI;
 using Microsoft.Win32;
@@ -45,6 +47,17 @@ public sealed class WindowsDevice : IDevice
         using var process = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
         return Task.CompletedTask;
     }
+
+    public void KeepScreenAwake(bool on)
+    {
+        // The setting belongs to the thread that made it, so it is always made and undone on the same one.
+        const uint Continuous = 0x80000000, SystemRequired = 0x1, DisplayRequired = 0x2;
+        Application.Current.Dispatcher.Invoke(() =>
+            SetThreadExecutionState(on ? Continuous | SystemRequired | DisplayRequired : Continuous));
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern uint SetThreadExecutionState(uint state);
 
     public bool? OllamaInstalled => FindOllama() is not null;
 
