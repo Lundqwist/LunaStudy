@@ -118,12 +118,14 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
     /// <param name="statements">Each with the questions it already has.</param>
     /// <param name="kind">A line on what kind of question to write.</param>
     /// <param name="known">Questions that may not be repeated in other words either. A repeat is not checked.</param>
+    /// <param name="used">Correct answers that may not be the answer again. It may grow as questions are kept.</param>
     /// <param name="keep">Told the index of a statement and its question as soon as it has passed, so that a cancel
     /// loses none.</param>
     internal async Task WriteForStatementsAsync(
         string domain, string topic, string chunk,
         IReadOnlyList<(string Text, IReadOnlyList<Question> Asked)> statements, string kind,
-        IEnumerable<Question> known, Action<int, Question> keep, Random random, CancellationToken cancel)
+        IEnumerable<Question> known, IEnumerable<string> used, Action<int, Question> keep, Random random,
+        CancellationToken cancel)
     {
         var prompt = new StringBuilder()
             .AppendLine($"Write {statements.Count} questions about \"{topic}\" ({domain}), one for each numbered " +
@@ -137,7 +139,7 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
         {
             prompt.AppendLine($"{i + 1}. {text}");
             if (asked.Count == 0) continue;
-            prompt.AppendLine("   Already asked on this statement. Ask something different, with another answer if possible:");
+            prompt.AppendLine("   Already asked on this statement. Do not ask any of these again in other words:");
             foreach (var q in asked)
                 prompt.AppendLine($"   - {q.Text} -> {q.Options.FirstOrDefault(o => o.Correct)?.Text}");
         }
@@ -149,6 +151,8 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
             var i = d.Statement - 1 ?? -1;
             if (i < 0 || i >= statements.Count || done.Contains(i)) continue;
             if (ToQuestion(d, domain, topic) is not { } q || Duplicates.IsDuplicate(q, known)) continue;
+            // The first option of a new question is the correct one.
+            if (used.Select(Bare).Contains(Bare(q.Options[0].Text), StringComparer.OrdinalIgnoreCase)) continue;
             if (await AnswerCheck.CheckAsync(q, chunk, model, random, cancel) != CheckResult.Kept) continue;
             done.Add(i);
             keep(i, q);
@@ -225,6 +229,9 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
             notes.Append($"Fact: {q.Explanation}\n");
         return notes.ToString();
     }
+
+    /// <summary>An answer without a full stop, which the model sets on some and not on others.</summary>
+    private static string Bare(string answer) => answer.TrimEnd('.', ' ');
 
     /// <summary>As it is saved in a research file, so that the question is the same when read back.</summary>
     private static string OneLine(string? text) =>

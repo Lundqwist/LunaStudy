@@ -33,13 +33,14 @@ public sealed class QuestionJob
     /// <summary>The kind of question each pass asks for, so that a statement gets different ones.</summary>
     private static readonly string[] Kinds =
     [
-        "Ask directly for the key point of the statement, without a story around it.",
-        "Ask the other way round from the obvious: where a name or term is the key point, name it in the question " +
-        "and ask what it does, is for or is limited to; where a description was asked for, describe it and ask for " +
-        "the name or term.",
+        "Ask for the key point of the statement directly: describe it and ask which name, term or fact it is. " +
+        "No story.",
+        "Put the name, term or thing the statement is about into the question itself, and ask what is true of it: " +
+        "what it does, is for or is limited to. All four options are descriptions, never names. No story.",
         "Write a short realistic scenario, a person or company with a need, in which the statement decides the answer.",
-        "Ask about the difference to something similar in the notes, or about an exception, number or condition in " +
-        "the statement.",
+        "Ask how the thing in the statement differs from something similar in the notes, or which number, limit, " +
+        "condition or exception applies to it. The options are differences, numbers or conditions, never just names. " +
+        "No story.",
     ];
 
     private readonly JobState state;
@@ -167,10 +168,14 @@ public sealed class QuestionJob
             round.Select(s => (s.Text, (IReadOnlyList<Question>)s.Questions.ToList())).ToList(),
             Kinds[state.Pass - 1],
             existing.Concat(Statements.SelectMany(s => s.Questions)),
+            // Two statements may say the same in other words. The same kind of question with the same answer from
+            // the same part is then asking twice.
+            part.Answers,
             (i, question) =>
             {
                 round[i].Questions.Add(question);
                 round[i].Done = true;
+                part.Answers.Add(question.Options.First(o => o.Correct).Text);
             },
             random, cancel);
 
@@ -186,6 +191,7 @@ public sealed class QuestionJob
             return;
         }
         state.Pass++;
+        foreach (var part in state.Parts) part.Answers.Clear();
         foreach (var statement in Statements)
         {
             statement.Tries = 0;
