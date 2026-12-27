@@ -79,6 +79,21 @@ public static partial class PackFile
 
     internal static string Hash(byte[] data) => Convert.ToHexString(SHA256.HashData(data));
 
+    private static readonly uint[] CrcTable = Enumerable.Range(0, 256).Select(n =>
+    {
+        var value = (uint)n;
+        for (var bit = 0; bit < 8; bit++) value = (value & 1) != 0 ? 0xEDB88320 ^ (value >> 1) : value >> 1;
+        return value;
+    }).ToArray();
+
+    /// <summary>The checksum a zip states for each entry.</summary>
+    internal static uint Crc32(byte[] data)
+    {
+        var crc = uint.MaxValue;
+        foreach (var b in data) crc = CrcTable[(byte)(crc ^ b)] ^ (crc >> 8);
+        return ~crc;
+    }
+
     /// <summary>The hash of a usable image, or what is wrong with it.</summary>
     internal static (string Hash, string? Problem) Check(string file, Func<string, byte[]?> source)
     {
@@ -86,7 +101,16 @@ public static partial class PackFile
             return ("", "is an address, and only files in the zip can be shown");
         if (!IsSafePath(file)) return ("", "has a path that is not allowed");
         if (MediaType(file) is not { } type) return ("", "is not a png, jpg, gif, webp or svg file");
-        if (source(file) is not { } data) return ("", "was not found");
+        byte[]? data;
+        try
+        {
+            data = source(file);
+        }
+        catch (DamagedEntryException)
+        {
+            return ("", "is damaged");
+        }
+        if (data is null) return ("", "was not found");
         if (data.Length > MaxImageBytes) return ("", "is larger than 10 MB");
         if (!IsOfType(data, type)) return ("", "does not hold what its file ending says");
         return (Hash(data), null);
@@ -136,3 +160,6 @@ public static partial class PackFile
         return text.StartsWith("<svg") && text.Length > 4 && (char.IsWhiteSpace(text[4]) || text[4] is '>' or '/');
     }
 }
+
+/// <summary>A zip entry whose bytes do not match its checksum.</summary>
+internal sealed class DamagedEntryException : Exception;

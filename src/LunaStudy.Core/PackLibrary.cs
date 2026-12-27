@@ -68,10 +68,21 @@ public sealed class PackLibrary(string builtInFolder, string importFolder)
             var bytes = PackFile.ReadUpTo(stream, Math.Min(max, left + 1));
             if (bytes.Length > left) throw new InvalidDataException("The zip holds more than 100 MB unpacked.");
             left -= bytes.Length;
+            // .NET stops at the size the zip states, so a wrong size cuts the entry short without an error. The
+            // checksum tells. It cannot be compared when the reading stopped at our own limit.
+            if (bytes.Length < max && PackFile.Crc32(bytes) != entry.Crc32) throw new DamagedEntryException();
             return bytes;
         }
 
-        var text = Decode(Unpack(entries[research[0]], int.MaxValue));
+        string text;
+        try
+        {
+            text = Decode(Unpack(entries[research[0]], int.MaxValue));
+        }
+        catch (DamagedEntryException)
+        {
+            throw new InvalidDataException("The research file in the zip is damaged.");
+        }
         var used = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         var pack = ResearchParser.Parse(text, fallbackTitle, file =>
         {
