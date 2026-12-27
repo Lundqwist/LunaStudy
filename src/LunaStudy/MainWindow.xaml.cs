@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using LunaStudy.Core;
+using LunaStudy.UI;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace LunaStudy;
@@ -20,6 +21,7 @@ public partial class MainWindow : Window
 
         var services = new ServiceCollection();
         services.AddWpfBlazorWebView();
+        services.AddSingleton<IDevice, WindowsDevice>();
         services.AddSingleton(new ProgressStore(Path.Combine(data, "progress.json")));
         services.AddSingleton(new PackLibrary(
             Path.Combine(AppContext.BaseDirectory, "research"), Path.Combine(data, "research")));

@@ -24,6 +24,15 @@ A small Windows study program for certification exams, starting with Microsoft A
 2. `ollama pull qwen3:14b` (about 9 GB, for a graphics card with 12 GB), or `ollama pull qwen3:8b`.
 3. Start LunaStudy. It finds Ollama by itself.
 
+Making new questions needs Ollama on the same device as LunaStudy. The home screen shows what the device can do:
+
+- Ollama not found: test-only mode, with the steps to install it.
+- Installed but not running: "Start Ollama" starts it.
+- Running without a model: how to get one.
+- Ready: "Questions from" chooses the model.
+
+Tests on the questions you have work in every case.
+
 The model writes a question, then answers it without seeing the key; questions where the two disagree
 are thrown away. A small model can still be wrong, so check Microsoft Learn when something looks odd.
 Without Ollama the program uses the questions built from the research files. Nothing leaves your computer.
@@ -47,4 +56,4 @@ with Microsoft.
 ## License
 
 Copyright (c) 2026 Bjarne Lundqwist. All rights reserved, including the logo.
-The Raleway font is under the SIL Open Font License ([OFL.txt](src/LunaStudy/wwwroot/fonts/OFL.txt)).
+The Raleway font is under the SIL Open Font License ([OFL.txt](src/LunaStudy.UI/wwwroot/fonts/OFL.txt)).

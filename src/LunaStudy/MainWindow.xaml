@@ -8,7 +8,7 @@
     <blazor:BlazorWebView x:Name="View" HostPage="wwwroot\index.html">
         <blazor:BlazorWebView.RootComponents>
             <blazor:RootComponent Selector="#root" ComponentType="{x:Type local:Main}"
-                                  xmlns:local="clr-namespace:LunaStudy" />
+                                  xmlns:local="clr-namespace:LunaStudy.UI;assembly=LunaStudy.UI" />
         </blazor:BlazorWebView.RootComponents>
     </blazor:BlazorWebView>
 </Window>
