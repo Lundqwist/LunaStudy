@@ -363,7 +363,7 @@
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            message = $"The research files could not be read: {e.Message}";
+            message = "The research files could not be read. Check that LunaStudy may open its folders.";
         }
         pack = packs.FirstOrDefault(p => p.Title == wanted) ?? packs.FirstOrDefault();
         if (pack is null) return;
@@ -467,7 +467,9 @@
             catch (OperationCanceledException) when (source.IsCancellationRequested) { }
             catch (Exception e) when (e is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
             {
-                message = $"Ollama could not write the questions, so the built-in ones are used. {e.Message}";
+                // Other messages come from .NET, which gives only a text key in a trimmed app.
+                var reason = e is HttpRequestException { StatusCode: not null } ? e.Message : "Check that Ollama is running.";
+                message = $"Ollama could not write the questions, so the built-in ones are used. {reason}";
             }
             finally
             {
@@ -612,9 +614,13 @@
                 + (images == 0 ? "." : $", {images} {(images == 1 ? "image" : "images")}.")
                 + (skipped == 0 ? "" : $" {skipped} {(skipped == 1 ? "question was" : "questions were")} skipped, see Settings.");
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+        catch (InvalidDataException e)
         {
             message = e.Message;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            message = "The research file could not be imported. Check that it can be opened and that there is room to save it.";
         }
     }
 

@@ -17,7 +17,8 @@ public sealed class AndroidDevice : IDevice
         }
         catch (Java.Lang.Exception e)
         {
-            throw new IOException($"The file could not be read: {e.Message}", e);
+            // The screen shows the message of this kind as it is.
+            throw new InvalidDataException("The file could not be read.", e);
         }
     }
 

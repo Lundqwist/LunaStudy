@@ -68,8 +68,10 @@ public sealed class OllamaClient(HttpClient http) : ILanguageModel
         {
             using var response = await http.PostAsJsonAsync("api/chat", request, t);
             if (!response.IsSuccessStatusCode)
+                // The status code tells the screen that this message is ours and can be shown.
                 throw new HttpRequestException(
-                    $"Ollama answered {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(t)}");
+                    $"Ollama answered {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(t)}",
+                    null, response.StatusCode);
             var chat = await response.Content.ReadFromJsonAsync<Chat>(t);
             return chat?.Message.Content ?? "";
         }, cancel);
