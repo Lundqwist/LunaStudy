@@ -78,7 +78,7 @@ public static partial class Duplicates
     private static HashSet<string> Images(Question question) => [.. question.Images.Select(i => i.Hash)];
 
     /// <summary>Without case, punctuation and extra spaces.</summary>
-    private static string Plain(string text)
+    internal static string Plain(string text)
     {
         // Composed, so that "å" typed as one character equals "a" followed by a ring.
         var lower = Contraction().Replace(text.Normalize(NormalizationForm.FormC).ToLowerInvariant(), " not");

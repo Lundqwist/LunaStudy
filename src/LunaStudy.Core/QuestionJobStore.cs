@@ -8,7 +8,7 @@ namespace LunaStudy.Core;
 /// with the images, in a file beside it that is written only when the job starts.</summary>
 public sealed class QuestionJobStore(string path)
 {
-    private const int Version = 2;
+    private const int Version = 3;
 
     private readonly string packPath = Path.ChangeExtension(path, ".pack");
 
@@ -130,7 +130,8 @@ internal sealed class JobState
 
     /// <summary>Whether nothing needed is null, as it can be in a damaged or changed file.</summary>
     public bool IsWhole() => Model is not null && Parts is not null && Parts.All(p =>
-        p is { Domain: not null, Topic: not null, Text: not null, Statements: not null, Answers: not null }
+        p is { Domain: not null, Topic: not null, Text: not null, Statements: not null, Given: not null }
+        && p.Given.All(g => g is { Name: not null, Answer: not null })
         && p.Statements.All(s => s is { Text: not null, Questions: not null }
             && s.Questions.All(q => q is { Domain: not null, Topic: not null, Text: not null, Images: not null }
                 && q.Options is not null && q.Options.All(o => o?.Text is not null)
@@ -145,8 +146,8 @@ internal sealed class PartState
     public string Topic { get; set; } = "";
     public string Text { get; set; } = "";
     public List<StatementState> Statements { get; set; } = [];
-    /// <summary>The correct answers of this pass, which no other statement of the part gets.</summary>
-    public List<string> Answers { get; set; } = [];
+    /// <summary>The right answers of this pass, which are not asked for again in the topic.</summary>
+    public List<Given> Given { get; set; } = [];
 }
 
 internal sealed class StatementState

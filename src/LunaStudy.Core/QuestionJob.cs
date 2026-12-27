@@ -13,6 +13,9 @@ public sealed record JobProgress(int Pass, int Done, int Total, int Ready, int T
 /// <summary>A statement of the notes, as <see cref="StatementSplitter"/> gives it.</summary>
 public sealed record NoteStatement(string Topic, string Text);
 
+/// <summary>What a question of a pass had as its right answer, and the name it asked about, if it did.</summary>
+internal sealed record Given(string Name, string Answer);
+
 /// <summary>A job stopped since the model did not answer. The message can be shown, and the work is saved.</summary>
 public sealed class QuestionJobException(string message, Exception inner) : Exception(message, inner);
 
@@ -32,15 +35,20 @@ public sealed class QuestionJob
     /// <summary>The times a statement is tried in a pass before it is left for the next.</summary>
     private const int Tries = 2;
 
-    /// <summary>The kind of question each pass asks for, so that a statement gets different ones.</summary>
+    /// <summary>The kind of question each pass asks for, so that a statement gets different ones. The best practice
+    /// comes first after the key points, since many notes give enough after two passes.</summary>
     private static readonly string[] Kinds =
     [
         "Ask for the key point of the statement directly: describe it and ask which name, term or fact it is. " +
         "No story.",
-        "Put the name, term or thing the statement is about into the question itself, and ask what is true of it: " +
-        "what it does, is for or is limited to. All four options are descriptions, never names. No story.",
         "Write a short realistic scenario, a person or company with a need, in which the statement decides the answer.",
+        "First give in \"name\" the name of the thing the statement is about, or the term or action if it names " +
+        "nothing. Then ask what is true of it in a question of at most 14 words that contains that name, such as " +
+        "\"What is <name> used for?\". Do not describe the thing in the question. The four options say what " +
+        "something does, is for or is limited to, and none of them contains the name. No story.",
     ];
+    /// <summary>The pass that asks about things by name.</summary>
+    private const int NamedPass = 3;
 
     private readonly JobState state;
     private readonly byte[] packData;
@@ -169,19 +177,20 @@ public sealed class QuestionJob
         var fewest = left.Min(s => s.Tries);
         var round = left.Where(s => s.Tries == fewest).Take(PerRound).ToList();
 
+        // Two statements, also in two parts of a topic, may say the same in other words.
+        var given = state.Parts.Where(p => p.Domain == part.Domain && p.Topic == part.Topic)
+            .SelectMany(p => p.Given);
         await generator.WriteForStatementsAsync(
             part.Domain, part.Topic, part.Text,
             round.Select(s => (s.Text, (IReadOnlyList<Question>)s.Questions.ToList())).ToList(),
-            Kinds[state.Pass - 1],
+            Kinds[state.Pass - 1], state.Pass == NamedPass,
             existing.Concat(Statements.SelectMany(s => s.Questions)),
-            // Two statements may say the same in other words. The same kind of question with the same answer from
-            // the same part is then asking twice.
-            part.Answers,
-            (i, question) =>
+            given,
+            (i, question, answer) =>
             {
                 round[i].Questions.Add(question);
                 round[i].Done = true;
-                part.Answers.Add(question.Options.First(o => o.Correct).Text);
+                part.Given.Add(answer);
             },
             random, cancel);
 
@@ -197,7 +206,7 @@ public sealed class QuestionJob
             return;
         }
         state.Pass++;
-        foreach (var part in state.Parts) part.Answers.Clear();
+        foreach (var part in state.Parts) part.Given.Clear();
         foreach (var statement in Statements)
         {
             statement.Tries = 0;
