@@ -33,17 +33,17 @@
             <div class="moons" aria-hidden="true">
                 @for (var i = 0; i < data.Settings.PassesNeeded; i++)
                 {
-                    <span class="moon @(i < progress.Passes ? "full" : "")"></span>
+                    <span class="moon @(i < Passes ? "full" : "")"></span>
                 }
             </div>
             <p>
                 @if (Ready)
                 {
-                    <strong>You are ready: @progress.Passes sessions passed with 90 % or more. Book the exam.</strong>
+                    <strong>You are ready: @Passes sessions @(data.Settings.PassesInARow ? "in a row passed" : "passed in total") with 90 % or more. Book the exam.</strong>
                 }
                 else
                 {
-                    <span>@progress.Passes of @data.Settings.PassesNeeded test sessions passed with 90 % or more.</span>
+                    <span>@Passes of @data.Settings.PassesNeeded sessions @(data.Settings.PassesInARow ? "in a row passed" : "passed in total") with 90 % or more.</span>
                 }
             </p>
             <div class="row">
@@ -120,6 +120,12 @@
                     <select value="@data.Settings.PassesNeeded" @onchange="@(e => Change(s => s.PassesNeeded = Number(e)))">
                         <option value="2">2</option>
                         <option value="3">3</option>
+                    </select>
+                </label>
+                <label class="field">Count passes
+                    <select value="@(data.Settings.PassesInARow ? "row" : "total")" @onchange="@(e => Change(s => s.PassesInARow = (string)e.Value! == "row"))">
+                        <option value="total">In total</option>
+                        <option value="row">In a row</option>
                     </select>
                 </label>
                 @if (ollama is { Models.Count: > 0 })
@@ -303,7 +309,8 @@
     private ElementReference feedback;
     private bool showFeedback;
 
-    private bool Ready => progress.Passes >= data.Settings.PassesNeeded;
+    private int Passes => progress.Passes(data.Settings.PassesInARow);
+    private bool Ready => Passes >= data.Settings.PassesNeeded;
 
     protected override async Task OnInitializedAsync()
     {

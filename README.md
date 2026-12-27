@@ -11,7 +11,8 @@ A small Windows study program for certification exams, starting with Microsoft A
 - A wrong answer is explained at once: why your choice is wrong and what the right answer is.
 - Every question has one extra answer that is ridiculously made up.
 - Every session gets a score and a rank. 90 % is needed to pass.
-- You are ready after 3 sessions (or 2, your choice) at 90 % or more.
+- You are ready after 3 sessions (or 2, your choice) at 90 % or more. "Count passes" chooses how they are
+  counted: in total, where a failed session takes nothing away, or in a row, where it sets the count back to 0.
 - Questions can be written fresh for each session by a local model in [Ollama](https://ollama.com/download).
 - New research is a Markdown file you import: see [docs/FORMAT.md](docs/FORMAT.md).
 

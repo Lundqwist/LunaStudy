@@ -30,9 +30,14 @@ public sealed class PackProgress
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<Question>? PendingRedo { get; set; }
 
-    /// <summary>Passed sessions. Redone sessions from older versions are left out: they can be memorised.</summary>
-    [JsonIgnore]
-    public int Passes => History.Count(r => r.Passed && !r.IsRedo);
+    /// <summary>Passed sessions: all of them, or only those since the latest failed one.
+    /// Redone sessions from older versions are neither passes nor fails: they can be memorised.</summary>
+    public int Passes(bool inARow)
+    {
+        var counted = History.Where(r => !r.IsRedo);
+        if (inARow) counted = counted.Reverse().TakeWhile(r => r.Passed);
+        return counted.Count(r => r.Passed);
+    }
 
     public double ErrorRate(string topic) =>
         // Unseen topics count as half wrong, so they come up before mastered ones.
@@ -74,6 +79,8 @@ public sealed class Settings
 {
     public int QuestionsPerSession { get; set; } = 30;
     public int PassesNeeded { get; set; } = 3;
+    /// <summary>Whether a failed session sets the count of passed ones back to zero.</summary>
+    public bool PassesInARow { get; set; }
     public bool UseOllama { get; set; } = true;
     public string Model { get; set; } = "";
     public string Pack { get; set; } = "";
