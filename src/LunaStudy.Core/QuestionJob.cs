@@ -38,9 +38,6 @@ public sealed class QuestionJob
         "Put the name, term or thing the statement is about into the question itself, and ask what is true of it: " +
         "what it does, is for or is limited to. All four options are descriptions, never names. No story.",
         "Write a short realistic scenario, a person or company with a need, in which the statement decides the answer.",
-        "Ask how the thing in the statement differs from something similar in the notes, or which number, limit, " +
-        "condition or exception applies to it. The options are differences, numbers or conditions, never just names. " +
-        "No story.",
     ];
 
     private readonly JobState state;

@@ -25,6 +25,7 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
         A wrong option must not also do the job: no sibling tool or service that does the same, no broader term
         that covers the correct answer, and no former name of the correct answer.
         State in the question the condition that decides the answer, so that only one option meets it.
+        The question must not contain the wording of the correct answer.
         Ask about understanding, often with a short realistic scenario. Do not mention "the notes".
         A line such as "[Image: ...]" only says that a picture is there. Never ask about pictures.
         "why" says in one or two sentences why that wrong answer does not solve the question. State only what the
@@ -200,7 +201,7 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
                 .Take(3).Select(w => new Option(OneLine(w.Text), false, OneLine(w.Why))),
         ];
         if (options.Count < 4 || options.DistinctBy(o => o.Text, StringComparer.OrdinalIgnoreCase).Count() < 4) return null;
-        if (options.Any(o => PointsAtOptions().IsMatch(o.Text))) return null;
+        if (options.Any(o => PointsAtOptions().IsMatch(o.Text)) || GivesAway(d.Question, d.Correct)) return null;
         return new Question
         {
             Domain = domain,
@@ -212,6 +213,21 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
             WrittenBy = writtenBy,
         };
     }
+
+    /// <summary>Whether the question already says what the answer does: "Which service stores messages for later?"
+    /// with the answer "It is the service that stores messages for later". A short answer such as a name may be in the
+    /// question.</summary>
+    internal static bool GivesAway(string question, string answer)
+    {
+        var inAnswer = LongWords(answer);
+        return inAnswer.Count >= 4 && inAnswer.Count(LongWords(question).Contains) >= 0.7 * inAnswer.Count;
+    }
+
+    private static HashSet<string> LongWords(string text) =>
+        [.. LongWord().Matches(text.ToLowerInvariant()).Select(m => m.Value)];
+
+    [GeneratedRegex(@"\w{4,}")]
+    private static partial Regex LongWord();
 
     /// <summary>The notes and the facts of the questions in the file. Questions a model wrote are left out:
     /// there can be hundreds, and the model would learn from itself.</summary>
