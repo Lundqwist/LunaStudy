@@ -48,13 +48,13 @@
             </p>
             <div class="row">
                 <button class="primary" @onclick="StartAsync">
-                    @(progress.Active is not null ? "Continue session" : progress.PendingRedo is not null ? "Redo the failed session" : "Start a session")
+                    @(progress.Active is not null ? "Continue session" : "Start a session")
                 </button>
-                @if (progress.PendingRedo is not null && progress.Active is null)
-                {
-                    <span class="muted small">It must reach 90 % before a new session opens. A redo does not count as a pass.</span>
-                }
             </div>
+            @if (poolSize > 0 && poolSize < 3 * data.Settings.QuestionsPerSession)
+            {
+                <p class="muted small">Only @poolSize questions: sessions will be much alike. More questions are needed for real variation.</p>
+            }
         </div>
 
         @if (ollama is { Running: false } || ollama is { Models.Count: 0 })
@@ -228,7 +228,7 @@
             <p class="verdict">@Session.Rank(session.Percent)</p>
             <p>@session.Correct of @session.Questions.Count correct. @(session.Passed
                 ? "Passed."
-                : "90 % is needed, so this whole session comes back until you pass it.")</p>
+                : "90 % is needed to pass.")</p>
         </div>
         <table>
             <tr><th>Exam area</th><th>Correct</th></tr>
@@ -252,7 +252,7 @@
         <div class="row">
             @if (!session.Passed)
             {
-                <button class="primary" @onclick="StartAsync">Redo the session now</button>
+                <button class="primary" @onclick="StartAsync">Start a new session</button>
             }
             <button @onclick="Home">Back to start</button>
         </div>
@@ -269,6 +269,7 @@
     private SaveData data = new();
     private List<Pack> packs = [];
     private Pack? pack;
+    private int poolSize;
     private PackProgress progress = new();
     private OllamaStatus? ollama;
     private string? message;
@@ -309,6 +310,7 @@
         }
         pack = packs.FirstOrDefault(p => p.Title == wanted) ?? packs.FirstOrDefault();
         if (pack is null) return;
+        poolSize = QuestionBank.Build(pack, random).DistinctBy(q => q.Id).Count();
         progress = data.For(pack);
         // The app was closed on the last answer, before the result was shown.
         if (progress.Active is { Finished: true })
@@ -333,21 +335,16 @@
         confirmReset = false;
         if (progress.Active is null)
         {
-            if (progress.PendingRedo is { } redo)
+            var questions = await NewQuestionsAsync();
+            if (questions is null)
             {
-                progress.Active = Session.Create(redo, random, isRedo: true);
+                message = poolSize == 0
+                    ? "This research file has no questions of its own. Start Ollama so they can be written."
+                    : $"There are only {poolSize} questions here, and no new combination of {data.Settings.QuestionsPerSession} was found. Choose fewer questions per session, or load or make more questions.";
+                screen = Screen.Home;
+                return;
             }
-            else
-            {
-                var questions = await NewQuestionsAsync();
-                if (questions.Count == 0)
-                {
-                    message = "This research file has no questions of its own. Start Ollama so they can be written.";
-                    screen = Screen.Home;
-                    return;
-                }
-                progress.Active = Session.Create(questions, random);
-            }
+            progress.Start(questions, random);
             Store.Save(data);
         }
         session = progress.Active;
@@ -355,7 +352,7 @@
         ShowCurrent();
     }
 
-    private async Task<List<Question>> NewQuestionsAsync()
+    private async Task<List<Question>?> NewQuestionsAsync()
     {
         var count = data.Settings.QuestionsPerSession;
         var bank = QuestionBank.Build(pack!, random);
@@ -387,10 +384,7 @@
             lock (ready) questions = [.. ready];
         }
 
-        var missing = count - questions.Count;
-        if (missing > 0)
-            questions.AddRange(Selection.Pick(pack!, bank, missing, progress, random));
-        return questions;
+        return Selection.Draw(pack!, bank, count, progress, random, questions);
     }
 
     private void ShowCurrent()

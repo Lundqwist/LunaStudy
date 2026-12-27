@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace LunaStudy.Core;
 
@@ -23,16 +24,34 @@ public sealed class PackProgress
     public List<SessionResult> History { get; set; } = [];
     /// <summary>The session in progress, if any.</summary>
     public Session? Active { get; set; }
-    /// <summary>Questions of a failed session that must be redone before a new one.</summary>
+    /// <summary>The sets of questions of every session started, finished or not. None is used again.</summary>
+    public HashSet<string> UsedSets { get; set; } = [];
+    /// <summary>Only read from older files, where a failed session had to be redone.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<Question>? PendingRedo { get; set; }
 
-    /// <summary>Passed new sessions. Redone sessions are left out: they can be memorised.</summary>
-    [System.Text.Json.Serialization.JsonIgnore]
+    /// <summary>Passed sessions. Redone sessions from older versions are left out: they can be memorised.</summary>
+    [JsonIgnore]
     public int Passes => History.Count(r => r.Passed && !r.IsRedo);
 
     public double ErrorRate(string topic) =>
         // Unseen topics count as half wrong, so they come up before mastered ones.
         Topics.TryGetValue(topic, out var s) && s.Seen > 0 ? (double)s.Wrong / s.Seen : 0.5;
+
+    /// <summary>Starts a session and remembers its set of questions.</summary>
+    public void Start(IReadOnlyList<Question> questions, Random random)
+    {
+        UsedSets.Add(Selection.SetKey(questions));
+        Active = Session.Create(questions, random);
+    }
+
+    /// <summary>Brings progress saved by an older version up to date.</summary>
+    internal void Upgrade()
+    {
+        if (PendingRedo is { Count: > 0 }) UsedSets.Add(Selection.SetKey(PendingRedo));
+        PendingRedo = null;
+        if (Active is not null) UsedSets.Add(Selection.SetKey(Active.Questions));
+    }
 
     public void Record(Question question, bool correct)
     {
@@ -46,7 +65,6 @@ public sealed class PackProgress
     {
         if (Active is not { Finished: true } s) return;
         History.Add(new SessionResult(when, s.Percent, s.Correct, s.Questions.Count, s.Passed, s.IsRedo));
-        PendingRedo = s.Passed ? null : s.Questions;
         Active = null;
     }
 }
@@ -83,7 +101,9 @@ public sealed class ProgressStore(string path)
         if (!File.Exists(path)) return new SaveData();
         try
         {
-            return JsonSerializer.Deserialize<SaveData>(File.ReadAllText(path), Json) ?? new SaveData();
+            var data = JsonSerializer.Deserialize<SaveData>(File.ReadAllText(path), Json) ?? new SaveData();
+            foreach (var progress in data.Packs.Values) progress.Upgrade();
+            return data;
         }
         catch (JsonException)
         {

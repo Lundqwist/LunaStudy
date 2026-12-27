@@ -15,7 +15,7 @@ public sealed class Session
 
     public List<Question> Questions { get; set; } = [];
     public List<Answer> Answers { get; set; } = [];
-    /// <summary>A repeat of a failed session. It clears the failure but does not count as a new pass.</summary>
+    /// <summary>A repeat of a failed session, started by an older version. It does not count as a pass.</summary>
     public bool IsRedo { get; set; }
 
     [JsonIgnore]
@@ -30,9 +30,8 @@ public sealed class Session
     public bool Passed => Finished && Percent >= PassPercent;
 
     /// <summary>Questions and options in a new random order.</summary>
-    public static Session Create(IEnumerable<Question> questions, Random random, bool isRedo = false) => new()
+    public static Session Create(IEnumerable<Question> questions, Random random) => new()
     {
-        IsRedo = isRedo,
         Questions = SillyAnswers.AddTo(QuestionBank.Shuffle(questions, random), random)
             .Select(q => q with { Options = QuestionBank.Shuffle(q.Options, random) })
             .ToList(),
