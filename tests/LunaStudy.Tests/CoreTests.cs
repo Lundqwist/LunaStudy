@@ -112,19 +112,19 @@ public class CoreTests
     }
 
     [Fact]
-    public void Every_question_gets_one_silly_answer_and_a_redo_does_not_stack_them()
+    public void Every_question_gets_one_silly_answer_and_asking_again_does_not_stack_them()
     {
         var pack = ResearchParser.Parse(RealResearch());
         var first = Session.Create(QuestionBank.Build(pack, new Random(1)).Take(50), new Random(2));
-        var redo = Session.Create(first.Questions, new Random(3), isRedo: true);
+        var again = Session.Create(first.Questions, new Random(3));
 
-        foreach (var session in new[] { first, redo })
+        foreach (var session in new[] { first, again })
         {
             var silly = session.Questions.Select(q => Assert.Single(q.Options, o => o.Silly)).ToList();
             Assert.All(silly, o => Assert.False(o.Correct));
             Assert.Equal(50, silly.Select(o => o.Text).Distinct().Count());
         }
-        Assert.Equal(first.Questions.Sum(q => q.Options.Count), redo.Questions.Sum(q => q.Options.Count));
+        Assert.Equal(first.Questions.Sum(q => q.Options.Count), again.Questions.Sum(q => q.Options.Count));
     }
 
     [Theory]
@@ -138,22 +138,23 @@ public class CoreTests
     }
 
     [Fact]
-    public void A_failed_session_must_be_redone_and_a_redo_does_not_count()
+    public void A_failed_session_leaves_nothing_to_redo_and_only_new_passes_count()
     {
         var questions = Enumerable.Repeat(Parsed().Questions.First(), 10).ToList();
-        var progress = new PackProgress { Active = Answer(Session.Create(questions, new Random(1)), 5) };
+        var progress = new PackProgress();
+        // Passed redone sessions from an older version.
+        progress.History.Add(new SessionResult(DateTime.Now, 100, 10, 10, true, true));
+        progress.Active = Answer(Session.Create(questions, new Random(1)), 5);
 
         progress.Complete(DateTime.Now);
-        Assert.Equal(10, progress.PendingRedo!.Count);
-        Assert.Equal(0, progress.Passes);
-
-        progress.Active = Answer(Session.Create(progress.PendingRedo, new Random(2), isRedo: true), 10);
-        progress.Complete(DateTime.Now);
+        Assert.Null(progress.Active);
         Assert.Null(progress.PendingRedo);
+        Assert.False(progress.History[^1].IsRedo);
         Assert.Equal(0, progress.Passes);
 
-        progress.Active = Answer(Session.Create(questions, new Random(3)), 10);
+        progress.Active = Answer(Session.Create(questions, new Random(2)), 10);
         progress.Complete(DateTime.Now);
+        Assert.False(progress.History[^1].IsRedo);
         Assert.Equal(1, progress.Passes);
     }
 
