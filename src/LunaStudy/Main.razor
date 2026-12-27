@@ -154,12 +154,12 @@
         @if (progress.History.Count > 0)
         {
             <h2>Latest sessions</h2>
-            <table>
+            <table class="history">
                 <tr><th>When</th><th>Score</th><th>Result</th></tr>
                 @foreach (var r in progress.History.AsEnumerable().Reverse().Take(10))
                 {
                     <tr>
-                        <td>@r.When.ToString("yyyy-MM-dd HH:mm")@(r.IsRedo ? " (redo)" : "")@(r.Battery.Length > 0 ? $" ({r.Battery})" : "")</td>
+                        <td><span class="nowrap">@r.When.ToString("yyyy-MM-dd HH:mm")</span>@(r.IsRedo ? " (redo)" : "")@(r.Battery.Length > 0 ? $" ({r.Battery})" : "")</td>
                         <td>@r.Correct / @r.Total (@Math.Floor(r.Percent) %)</td>
                         <td>@(r.Passed ? "Passed" : "Not passed")</td>
                     </tr>
