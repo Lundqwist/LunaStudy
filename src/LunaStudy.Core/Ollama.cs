@@ -4,7 +4,17 @@ using System.Text.Json.Serialization;
 
 namespace LunaStudy.Core;
 
-public sealed record OllamaStatus(bool Running, IReadOnlyList<string> Models);
+public enum OllamaState { NotFound, NotRunning, NoModel, Ready }
+
+public sealed record OllamaStatus(bool Running, IReadOnlyList<string> Models)
+{
+    /// <param name="installed">Whether Ollama is installed here, or null if the device cannot tell. It only
+    /// matters when Ollama does not answer.</param>
+    public OllamaState State(bool? installed) =>
+        !Running ? (installed == true ? OllamaState.NotRunning : OllamaState.NotFound)
+        : Models.Count == 0 ? OllamaState.NoModel
+        : OllamaState.Ready;
+}
 
 public interface ILanguageModel
 {
