@@ -1,0 +1,120 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace LunaStudy.Core;
+
+public enum CheckResult
+{
+    Kept,
+    /// <summary>The model did not choose the marked answer.</summary>
+    WrongAnswer,
+    /// <summary>The model gave no sentence from the notes, or one too short to settle anything.</summary>
+    NoQuote,
+    /// <summary>The sentence the model gave is not in the notes.</summary>
+    QuoteNotFound,
+    /// <summary>The first round agreed with the marked answer, the second did not.</summary>
+    SecondRoundDiffered,
+}
+
+/// <summary>
+/// Has a model answer one question from its notes without knowing the marked answer. The model must quote the
+/// sentence that settles it, and must give the marked answer twice, with the options in two different orders.
+/// </summary>
+public static partial class AnswerCheck
+{
+    private const int MinQuote = 15;
+    private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
+
+    private const string CheckerRules =
+        """
+        You check exam questions against the notes. Be strict. Use only the notes, not what you know yourself.
+        Every condition in the question has to be met by the answer.
+        """;
+
+    [GeneratedRegex(@"!?\[([^\]]*)\]\([^)]*\)")]
+    private static partial Regex Link();
+
+    [GeneratedRegex(@"^[ \t]*([-*+]|\d+[.)])[ \t]+(\[[ xX]\][ \t]+)?", RegexOptions.Multiline)]
+    private static partial Regex ListMark();
+
+    [GeneratedRegex(@"[*_`#>|~\[\]\\]")]
+    private static partial Regex MarkdownSign();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Spaces();
+
+    // The order of the fields matters: the model writes them one after another, so it has to find support first.
+    private static readonly object Schema = new
+    {
+        type = "object",
+        properties = new
+        {
+            quote = new { type = "string" },
+            reason = new { type = "string" },
+            answer = new { type = "integer" },
+        },
+        required = new[] { "quote", "reason", "answer" },
+    };
+
+    /// <param name="notes">The notes the question was written from.</param>
+    /// <param name="model">The writer of the question, or another model for a second opinion.</param>
+    public static async Task<CheckResult> CheckAsync(
+        Question question, string notes, ILanguageModel model, Random random, CancellationToken cancel = default)
+    {
+        // The model names one option, so a question with any other number of right ones cannot pass.
+        if (question.CorrectCount != 1) return CheckResult.WrongAnswer;
+
+        var first = QuestionBank.Shuffle(question.Options, random);
+        var result = await AskAsync(question.Text, first, notes, model, cancel);
+        if (result != CheckResult.Kept) return result;
+
+        // The marked answer gets another number the second time.
+        List<Option> second;
+        do second = QuestionBank.Shuffle(question.Options, random);
+        while (second.Count > 1 && second.FindIndex(o => o.Correct) == first.FindIndex(o => o.Correct));
+        return await AskAsync(question.Text, second, notes, model, cancel) == CheckResult.Kept
+            ? CheckResult.Kept
+            : CheckResult.SecondRoundDiffered;
+    }
+
+    private static async Task<CheckResult> AskAsync(
+        string question, List<Option> options, string notes, ILanguageModel model, CancellationToken cancel)
+    {
+        var prompt = new StringBuilder("Notes:\n").AppendLine(notes)
+            .AppendLine().AppendLine($"Question: {question}");
+        foreach (var (n, o) in options.Index()) prompt.AppendLine($"  {n + 1}) {o.Text}");
+        prompt.AppendLine().AppendLine(
+            """
+            First copy into "quote" the one sentence or line of the notes that settles the question, word for word.
+            Then give in "reason" one sentence that holds each condition of the question against the quote.
+            Then give in "answer" the number of the one correct option. Give 0 if the notes do not contain the answer,
+            or if none or more than one option is correct.
+            """);
+
+        var reply = Read(await model.CompleteAsync(CheckerRules, prompt.ToString(), Schema, 0, cancel));
+        if (reply is null) return CheckResult.NoQuote;
+        if (reply.Answer is not { } answer || answer < 1 || answer > options.Count || !options[answer - 1].Correct)
+            return CheckResult.WrongAnswer;
+
+        // The model may put quotation marks around the quote, or a full stop where the notes have none.
+        var quote = Plain(reply.Quote ?? "").Trim(' ', '"', '\'', '“', '”', '.', '…');
+        if (quote.Length < MinQuote) return CheckResult.NoQuote;
+        return Plain(notes).Contains(quote, StringComparison.Ordinal) ? CheckResult.Kept : CheckResult.QuoteNotFound;
+    }
+
+    /// <summary>The words of a text, without case, extra spaces, list marks and Markdown signs.</summary>
+    private static string Plain(string text)
+    {
+        text = ListMark().Replace(Link().Replace(text, "$1"), "");
+        return Spaces().Replace(MarkdownSign().Replace(text, ""), " ").Trim().ToLowerInvariant();
+    }
+
+    private static Reply? Read(string json)
+    {
+        try { return JsonSerializer.Deserialize<Reply>(json, Json); }
+        catch (JsonException) { return null; }
+    }
+
+    private sealed record Reply(string? Quote, string? Reason, int? Answer);
+}

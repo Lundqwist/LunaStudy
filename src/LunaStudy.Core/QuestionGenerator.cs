@@ -5,7 +5,7 @@ namespace LunaStudy.Core;
 
 /// <summary>
 /// Has the local model write questions from the research notes. Every question is then answered
-/// blind by the model, and kept only if that answer matches the one it was written with.
+/// blind by the model, and kept only if it passes <see cref="AnswerCheck"/>.
 /// </summary>
 /// <param name="writtenBy">The name of the model, noted on each question.</param>
 public sealed class QuestionGenerator(ILanguageModel model, string writtenBy = "")
@@ -57,19 +57,21 @@ public sealed class QuestionGenerator(ILanguageModel model, string writtenBy = "
 
             // One spare, since the check throws some away.
             var written = await WriteAsync(domain, topic, chunk, batch + 1, "", earlier, cancel);
-            var fresh = written.Where(q => !seen.Contains(q.Text)).ToList();
-            var kept = await VerifyAsync(chunk, fresh, random, cancel);
-
-            foreach (var q in kept.Take(batch))
+            var kept = 0;
+            foreach (var q in written)
             {
+                if (kept == batch) break;
+                if (seen.Contains(q.Text) ||
+                    await AnswerCheck.CheckAsync(q, chunk, model, random, cancel) != CheckResult.Kept) continue;
                 seen.Add(q.Text);
                 earlier.Add(q);
                 lock (result) result.Add(q);
                 Remove(wanted, topic);
+                kept++;
+                report?.Report(result.Count);
             }
             // A topic that gave nothing goes to the back, so it cannot stall the rest.
-            if (kept.Count == 0) wanted.Enqueue(wanted.Dequeue());
-            report?.Report(result.Count);
+            if (kept == 0) wanted.Enqueue(wanted.Dequeue());
         }
         return result;
     }
@@ -85,8 +87,11 @@ public sealed class QuestionGenerator(ILanguageModel model, string writtenBy = "
         Domain domain, Topic topic, string chunk, int count, string angle, IReadOnlyList<Question> earlier,
         Random random, CancellationToken cancel = default)
     {
-        var written = await WriteAsync(domain, topic, chunk, count, angle, earlier, cancel);
-        return await VerifyAsync(chunk, written, random, cancel);
+        var kept = new List<Question>();
+        foreach (var q in await WriteAsync(domain, topic, chunk, count, angle, earlier, cancel))
+            if (await AnswerCheck.CheckAsync(q, chunk, model, random, cancel) == CheckResult.Kept)
+                kept.Add(q);
+        return kept;
     }
 
     private static void Remove(Queue<(Domain, Topic Topic)> queue, Topic topic)
@@ -138,28 +143,6 @@ public sealed class QuestionGenerator(ILanguageModel model, string writtenBy = "
         return questions.Where(q => repeats.Add(q.Text)).ToList();
     }
 
-    private async Task<List<Question>> VerifyAsync(string chunk, List<Question> questions, Random random, CancellationToken cancel)
-    {
-        if (questions.Count == 0) return [];
-        var shuffled = questions.Select(q => q with { Options = QuestionBank.Shuffle(q.Options, random) }).ToList();
-        var prompt = new StringBuilder("Notes:\n").AppendLine(chunk);
-        foreach (var (i, q) in shuffled.Index())
-        {
-            prompt.AppendLine().AppendLine($"Question {i + 1}: {q.Text}");
-            foreach (var (n, o) in q.Options.Index()) prompt.AppendLine($"  {n + 1}) {o.Text}");
-        }
-        prompt.AppendLine().AppendLine(
-            "For each question give the number of the one correct option. " +
-            "Give 0 if the notes do not contain the answer, or if none or more than one is correct.");
-
-        var reply = await model.CompleteAsync(
-            "You check exam questions against the notes. Be strict.", prompt.ToString(), CheckSchema, 0, cancel);
-        var answers = Read<Checks>(reply)?.Answers ?? [];
-        return shuffled.Where((q, i) =>
-            i < answers.Count && answers[i] >= 1 && answers[i] <= q.Options.Count && q.Options[answers[i] - 1].Correct)
-            .ToList();
-    }
-
     /// <summary>The notes and the facts of the questions in the file. Questions a model wrote are left out:
     /// there can be hundreds, and the model would learn from itself.</summary>
     private static string Notes(Topic topic)
@@ -179,7 +162,6 @@ public sealed class QuestionGenerator(ILanguageModel model, string writtenBy = "
     private sealed record Drafts(List<Draft>? Questions);
     private sealed record Draft(string? Question, string? Correct, string? Explanation, List<Wrong>? Wrong);
     private sealed record Wrong(string Text, string? Why);
-    private sealed record Checks(List<int>? Answers);
 
     private static readonly object Text = new { type = "string" };
 
@@ -217,12 +199,5 @@ public sealed class QuestionGenerator(ILanguageModel model, string writtenBy = "
             },
         },
         required = new[] { "questions" },
-    };
-
-    private static readonly object CheckSchema = new
-    {
-        type = "object",
-        properties = new { answers = new { type = "array", items = new { type = "integer" } } },
-        required = new[] { "answers" },
     };
 }
