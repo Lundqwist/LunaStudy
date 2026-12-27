@@ -150,12 +150,12 @@ public class CoreTests
         Assert.Null(progress.Active);
         Assert.Null(progress.PendingRedo);
         Assert.False(progress.History[^1].IsRedo);
-        Assert.Equal(0, progress.Passes);
+        Assert.Equal(0, progress.Passes(false));
 
         progress.Active = Answer(Session.Create(questions, new Random(2)), 10);
         progress.Complete(DateTime.Now);
         Assert.False(progress.History[^1].IsRedo);
-        Assert.Equal(1, progress.Passes);
+        Assert.Equal(1, progress.Passes(false));
     }
 
     [Fact]

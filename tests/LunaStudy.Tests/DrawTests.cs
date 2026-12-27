@@ -256,7 +256,7 @@ public class DrawTests(ITestOutputHelper output)
             Assert.Null(progress.PendingRedo);
             Assert.Equal(3, progress.History.Count);
             Assert.Equal([false, false, true], progress.History.Select(r => r.IsRedo));
-            Assert.Equal(1, progress.Passes);
+            Assert.Equal(1, progress.Passes(false));
             var stat = progress.Questions[Make(1).Id];
             Assert.Equal((false, 2), (stat.LastCorrect, stat.LastSeenSession));
             Assert.Equal((7, 3), (progress.Topics["Topic"].Seen, progress.Topics["Topic"].Wrong));
@@ -279,7 +279,7 @@ public class DrawTests(ITestOutputHelper output)
                 while (!running.Finished) running.Submit([running.Current.Options.FindIndex(o => o.Correct)]);
                 progress.Complete(DateTime.Now);
                 Assert.Equal(running.IsRedo, progress.History[^1].IsRedo);
-                Assert.Equal(running.IsRedo ? 1 : 2, progress.Passes);
+                Assert.Equal(running.IsRedo ? 1 : 2, progress.Passes(false));
             }
 
             var random = new Random(5);
