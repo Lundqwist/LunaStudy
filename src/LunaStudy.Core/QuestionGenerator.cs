@@ -101,22 +101,58 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
     /// <param name="chunk">One of <see cref="Chunks"/>.</param>
     /// <param name="angle">A line on what kind of question to write, or empty.</param>
     /// <param name="earlier">Questions already written from this chunk, which are not asked again.</param>
-    /// <param name="known">Questions that may not be repeated in other words either. A repeat is not checked.</param>
-    /// <param name="keep">Told of each question as soon as it has passed, so that a cancel loses none.</param>
     public async Task<List<Question>> WriteCheckedAsync(
         Domain domain, Topic topic, string chunk, int count, string angle, IReadOnlyList<Question> earlier,
-        Random random, CancellationToken cancel = default, IEnumerable<Question>? known = null,
-        Action<Question>? keep = null)
+        Random random, CancellationToken cancel = default)
     {
         var kept = new List<Question>();
         foreach (var q in await WriteAsync(domain, topic, chunk, count, angle, earlier, cancel))
-        {
-            if (known is not null && Duplicates.IsDuplicate(q, known.Concat(kept))) continue;
-            if (await AnswerCheck.CheckAsync(q, chunk, model, random, cancel) != CheckResult.Kept) continue;
-            kept.Add(q);
-            keep?.Invoke(q);
-        }
+            if (await AnswerCheck.CheckAsync(q, chunk, model, random, cancel) == CheckResult.Kept)
+                kept.Add(q);
         return kept;
+    }
+
+    /// <summary>Asks for one question on each of the statements, and checks what comes back against the whole part.
+    /// </summary>
+    /// <param name="chunk">The part of the notes the statements are from.</param>
+    /// <param name="statements">Each with the questions it already has.</param>
+    /// <param name="kind">A line on what kind of question to write.</param>
+    /// <param name="known">Questions that may not be repeated in other words either. A repeat is not checked.</param>
+    /// <param name="keep">Told the index of a statement and its question as soon as it has passed, so that a cancel
+    /// loses none.</param>
+    internal async Task WriteForStatementsAsync(
+        string domain, string topic, string chunk,
+        IReadOnlyList<(string Text, IReadOnlyList<Question> Asked)> statements, string kind,
+        IEnumerable<Question> known, Action<int, Question> keep, Random random, CancellationToken cancel)
+    {
+        var prompt = new StringBuilder()
+            .AppendLine($"Write {statements.Count} questions about \"{topic}\" ({domain}), one for each numbered " +
+                        "statement below, and give its number in \"statement\".")
+            .AppendLine("The statement settles which answer is right. The rest of the notes is there for context and " +
+                        "for believable wrong answers. Do not mention the statements.")
+            .AppendLine(kind)
+            .AppendLine().AppendLine("Notes:").AppendLine(chunk)
+            .AppendLine().AppendLine("Statements:");
+        foreach (var (i, (text, asked)) in statements.Index())
+        {
+            prompt.AppendLine($"{i + 1}. {text}");
+            if (asked.Count == 0) continue;
+            prompt.AppendLine("   Already asked on this statement. Ask something different, with another answer if possible:");
+            foreach (var q in asked)
+                prompt.AppendLine($"   - {q.Text} -> {q.Options.FirstOrDefault(o => o.Correct)?.Text}");
+        }
+
+        var reply = await model.CompleteAsync(WriterRules, prompt.ToString(), StatementSchema, 0.8, cancel);
+        var done = new HashSet<int>();
+        foreach (var d in Read<Drafts>(reply)?.Questions ?? [])
+        {
+            var i = d.Statement - 1 ?? -1;
+            if (i < 0 || i >= statements.Count || done.Contains(i)) continue;
+            if (ToQuestion(d, domain, topic) is not { } q || Duplicates.IsDuplicate(q, known)) continue;
+            if (await AnswerCheck.CheckAsync(q, chunk, model, random, cancel) != CheckResult.Kept) continue;
+            done.Add(i);
+            keep(i, q);
+        }
     }
 
     private static void Remove(Queue<(Domain, Topic Topic)> queue, Topic topic)
@@ -142,31 +178,35 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
                 .AppendJoin('\n', asked.TakeLast(MaxEarlier));
 
         var reply = await model.CompleteAsync(WriterRules, prompt.ToString(), WriteSchema, 0.8, cancel);
-        var questions = new List<Question>();
-        foreach (var d in Read<Drafts>(reply)?.Questions ?? [])
-        {
-            if (string.IsNullOrWhiteSpace(d.Question) || string.IsNullOrWhiteSpace(d.Correct) || d.Wrong is null) continue;
-            List<Option> options =
-            [
-                new(OneLine(d.Correct), true),
-                .. d.Wrong.Where(w => !string.IsNullOrWhiteSpace(w.Text))
-                    .Take(3).Select(w => new Option(OneLine(w.Text), false, OneLine(w.Why))),
-            ];
-            if (options.Count < 4 || options.DistinctBy(o => o.Text, StringComparer.OrdinalIgnoreCase).Count() < 4) continue;
-            if (options.Any(o => PointsAtOptions().IsMatch(o.Text))) continue;
-            questions.Add(new Question
-            {
-                Domain = domain.Name,
-                Topic = topic.Name,
-                Text = OneLine(d.Question),
-                Options = options,
-                Explanation = OneLine(d.Explanation),
-                Source = QuestionSource.Generated,
-                WrittenBy = writtenBy,
-            });
-        }
+        var questions = (Read<Drafts>(reply)?.Questions ?? [])
+            .Select(d => ToQuestion(d, domain.Name, topic.Name))
+            .OfType<Question>();
         var repeats = new HashSet<string>(asked, StringComparer.OrdinalIgnoreCase);
         return questions.Where(q => repeats.Add(q.Text)).ToList();
+    }
+
+    /// <summary>The draft as a question, or null if it cannot be one.</summary>
+    private Question? ToQuestion(Draft d, string domain, string topic)
+    {
+        if (string.IsNullOrWhiteSpace(d.Question) || string.IsNullOrWhiteSpace(d.Correct) || d.Wrong is null) return null;
+        List<Option> options =
+        [
+            new(OneLine(d.Correct), true),
+            .. d.Wrong.Where(w => !string.IsNullOrWhiteSpace(w.Text))
+                .Take(3).Select(w => new Option(OneLine(w.Text), false, OneLine(w.Why))),
+        ];
+        if (options.Count < 4 || options.DistinctBy(o => o.Text, StringComparer.OrdinalIgnoreCase).Count() < 4) return null;
+        if (options.Any(o => PointsAtOptions().IsMatch(o.Text))) return null;
+        return new Question
+        {
+            Domain = domain,
+            Topic = topic,
+            Text = OneLine(d.Question),
+            Options = options,
+            Explanation = OneLine(d.Explanation),
+            Source = QuestionSource.Generated,
+            WrittenBy = writtenBy,
+        };
     }
 
     /// <summary>The notes and the facts of the questions in the file. Questions a model wrote are left out:
@@ -197,44 +237,47 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
     }
 
     private sealed record Drafts(List<Draft>? Questions);
-    private sealed record Draft(string? Question, string? Correct, string? Explanation, List<Wrong>? Wrong);
+    private sealed record Draft(int? Statement, string? Question, string? Correct, string? Explanation, List<Wrong>? Wrong);
     private sealed record Wrong(string Text, string? Why);
 
     private static readonly object Text = new { type = "string" };
 
-    private static readonly object WriteSchema = new
+    private static readonly object WriteSchema = SchemaFor(numbered: false);
+    private static readonly object StatementSchema = SchemaFor(numbered: true);
+
+    /// <param name="numbered">Whether each question first says which statement it is about.</param>
+    private static object SchemaFor(bool numbered)
     {
-        type = "object",
-        properties = new
+        // The model writes the fields in this order.
+        var fields = new Dictionary<string, object>();
+        if (numbered) fields["statement"] = new { type = "integer" };
+        fields["question"] = Text;
+        fields["correct"] = Text;
+        fields["explanation"] = Text;
+        fields["wrong"] = new
         {
-            questions = new
+            type = "array",
+            minItems = 3,
+            maxItems = 3,
+            items = new
             {
-                type = "array",
-                items = new
+                type = "object",
+                properties = new { text = Text, why = Text },
+                required = new[] { "text", "why" },
+            },
+        };
+        return new
+        {
+            type = "object",
+            properties = new
+            {
+                questions = new
                 {
-                    type = "object",
-                    properties = new
-                    {
-                        question = Text,
-                        correct = Text,
-                        explanation = Text,
-                        wrong = new
-                        {
-                            type = "array",
-                            minItems = 3,
-                            maxItems = 3,
-                            items = new
-                            {
-                                type = "object",
-                                properties = new { text = Text, why = Text },
-                                required = new[] { "text", "why" },
-                            },
-                        },
-                    },
-                    required = new[] { "question", "correct", "explanation", "wrong" },
+                    type = "array",
+                    items = new { type = "object", properties = fields, required = fields.Keys.ToArray() },
                 },
             },
-        },
-        required = new[] { "questions" },
-    };
+            required = new[] { "questions" },
+        };
+    }
 }

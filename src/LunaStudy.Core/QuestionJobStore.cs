@@ -8,7 +8,7 @@ namespace LunaStudy.Core;
 /// with the images, in a file beside it that is written only when the job starts.</summary>
 public sealed class QuestionJobStore(string path)
 {
-    private const int Version = 1;
+    private const int Version = 2;
 
     private readonly string packPath = Path.ChangeExtension(path, ".pack");
 
@@ -22,20 +22,28 @@ public sealed class QuestionJobStore(string path)
         var (_, data) = PackFile.Write(pack);
         // Read back, so that the job sees the same pack now as after a restart.
         var saved = ReadPack(data);
+        var parts = new List<PartState>();
+        foreach (var domain in saved.Domains)
+            foreach (var topic in domain.Topics)
+            {
+                var texts = QuestionGenerator.Chunks(topic, QuestionJob.PartSize);
+                foreach (var (text, statements) in texts.Zip(StatementSplitter.Split(texts)))
+                    if (statements.Count > 0)
+                        parts.Add(new PartState
+                        {
+                            Domain = domain.Name,
+                            Topic = topic.Name,
+                            Text = text,
+                            Statements = [.. statements.Select(t => new StatementState { Text = t })],
+                        });
+            }
         var state = new JobState
         {
             Version = Version,
             Model = model,
             PackHash = PackFile.Hash(data),
             Pass = 1,
-            Parts =
-            [
-                .. from domain in saved.Domains
-                   from topic in domain.Topics
-                   from text in QuestionGenerator.Chunks(topic, QuestionJob.PartSize)
-                   where !string.IsNullOrWhiteSpace(text)
-                   select new PartState { Domain = domain.Name, Topic = topic.Name, Text = text },
-            ],
+            Parts = parts,
         };
 
         // The old state first: it must never be left beside the new pack.
@@ -122,23 +130,29 @@ internal sealed class JobState
 
     /// <summary>Whether nothing needed is null, as it can be in a damaged or changed file.</summary>
     public bool IsWhole() => Model is not null && Parts is not null && Parts.All(p =>
-        p is { Domain: not null, Topic: not null, Text: not null, Questions: not null }
-        && p.Questions.All(q => q is { Domain: not null, Topic: not null, Text: not null, Images: not null }
-            && q.Options is not null && q.Options.All(o => o?.Text is not null) && q.Images.All(i => i?.Hash is not null)));
+        p is { Domain: not null, Topic: not null, Text: not null, Statements: not null }
+        && p.Statements.All(s => s is { Text: not null, Questions: not null }
+            && s.Questions.All(q => q is { Domain: not null, Topic: not null, Text: not null, Images: not null }
+                && q.Options is not null && q.Options.All(o => o?.Text is not null)
+                && q.Images.All(i => i?.Hash is not null))));
 }
 
-/// <summary>A part of the notes, kept with the job so that it stays the same when the app is updated.</summary>
+/// <summary>A part of the notes and its statements, kept with the job so that they stay the same when the app is
+/// updated.</summary>
 internal sealed class PartState
 {
     public string Domain { get; set; } = "";
     public string Topic { get; set; } = "";
     public string Text { get; set; } = "";
+    public List<StatementState> Statements { get; set; } = [];
+}
+
+internal sealed class StatementState
+{
+    public string Text { get; set; } = "";
     public List<Question> Questions { get; set; } = [];
-    /// <summary>Questions kept in this pass.</summary>
-    public int PassCount { get; set; }
-    /// <summary>Rounds in a row without a new question.</summary>
-    public int Empty { get; set; }
-    public bool PassDone { get; set; }
-    /// <summary>A whole pass gave nothing, so it is not tried again.</summary>
-    public bool Dry { get; set; }
+    /// <summary>Times it has been asked about in this pass without a question.</summary>
+    public int Tries { get; set; }
+    /// <summary>Whether this pass is over for it.</summary>
+    public bool Done { get; set; }
 }

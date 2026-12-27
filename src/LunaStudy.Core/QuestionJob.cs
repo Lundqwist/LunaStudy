@@ -3,41 +3,43 @@ using System.Text.Json;
 namespace LunaStudy.Core;
 
 /// <param name="Pass">Which time through the notes this is, from 1.</param>
-/// <param name="PartsDone">Parts of the notes finished in this pass.</param>
-/// <param name="Parts">Parts of the notes to go through in this pass.</param>
+/// <param name="Done">Statements finished in this pass.</param>
+/// <param name="Total">Statements of all the notes.</param>
 /// <param name="Ready">New questions so far.</param>
 /// <param name="Topic">The topic being worked on.</param>
-/// <param name="PartsWithout">Parts that have been gone through and gave no question at all.</param>
-public sealed record JobProgress(
-    int Pass, int PartsDone, int Parts, int Ready, int Target, string Topic, int PartsWithout);
+/// <param name="Without">Statements that have been asked about and never gave a question.</param>
+public sealed record JobProgress(int Pass, int Done, int Total, int Ready, int Target, string Topic, int Without);
+
+/// <summary>A statement of the notes, as <see cref="StatementSplitter"/> gives it.</summary>
+public sealed record NoteStatement(string Topic, string Text);
 
 /// <summary>A job stopped since the model did not answer. The message can be shown, and the work is saved.</summary>
 public sealed class QuestionJobException(string message, Exception inner) : Exception(message, inner);
 
 /// <summary>
-/// Makes a large pool of new questions from all the notes of a pack, one model call at a time, and saves after each
-/// round. Made and loaded by <see cref="QuestionJobStore"/>.
+/// Makes a large pool of new questions from all the notes of a pack. The app goes through the notes itself,
+/// statement by statement, one model call at a time, and saves after each round. Made and loaded by
+/// <see cref="QuestionJobStore"/>.
 /// </summary>
 public sealed class QuestionJob
 {
     /// <summary>No new pass is started once there are this many new questions.</summary>
     public const int Target = 300;
     private const int PerRound = 4;
-    /// <summary>The questions after which a part is finished for the pass.</summary>
-    private const int PerPart = 8;
     internal const int PartSize = 2000;
-    /// <summary>Rounds in a row without a new question, after which a part is left for the pass.</summary>
-    private const int EmptyRounds = 2;
+    /// <summary>The times a statement is tried in a pass before it is left for the next.</summary>
+    private const int Tries = 2;
 
-    /// <summary>What each pass asks for. The first one takes what the model finds itself.</summary>
-    private static readonly string[] Angles =
+    /// <summary>The kind of question each pass asks for, so that a statement gets different ones.</summary>
+    private static readonly string[] Kinds =
     [
-        "",
-        "Ask about definitions and terms.",
-        "Write short scenarios: a situation, and what fits it.",
-        "Ask about differences between similar things.",
-        "Ask about cause and effect, or the order of steps.",
-        "Ask about details such as numbers, names, limits and exceptions.",
+        "Ask directly for the key point of the statement, without a story around it.",
+        "Ask the other way round from the obvious: where a name or term is the key point, name it in the question " +
+        "and ask what it does, is for or is limited to; where a description was asked for, describe it and ask for " +
+        "the name or term.",
+        "Write a short realistic scenario, a person or company with a need, in which the statement decides the answer.",
+        "Ask about the difference to something similar in the notes, or about an exception, number or condition in " +
+        "the statement.",
     ];
 
     private readonly JobState state;
@@ -65,17 +67,25 @@ public sealed class QuestionJob
         set => state.Model = value;
     }
 
-    /// <summary>Whether there is nothing more to do: enough questions, or the notes gave all they could.</summary>
+    /// <summary>Whether there is nothing more to do: all passes are made, or there are enough questions.</summary>
     public bool Finished => state.Finished;
 
     /// <summary>The number of new questions.</summary>
-    public int Ready => state.Parts.Sum(p => p.Questions.Count);
+    public int Ready => Statements.Sum(s => s.Questions.Count);
 
-    /// <summary>The number of parts the notes are divided into.</summary>
-    public int Parts => state.Parts.Count;
+    /// <summary>The number of statements in the notes.</summary>
+    public int Total => state.Parts.Sum(p => p.Statements.Count);
 
-    /// <summary>Parts that have been gone through and gave no question at all.</summary>
-    public int PartsWithout => state.Parts.Count(p => p.Questions.Count == 0 && (state.Pass > 1 || p.PassDone));
+    /// <summary>The statements that have been asked about and never gave a question.</summary>
+    public IReadOnlyList<NoteStatement> Without =>
+    [
+        .. from part in state.Parts
+           from statement in part.Statements
+           where statement.Questions.Count == 0 && (state.Pass > 1 || statement.Done)
+           select new NoteStatement(part.Topic, statement.Text),
+    ];
+
+    private IEnumerable<StatementState> Statements => state.Parts.SelectMany(p => p.Statements);
 
     /// <summary>Goes on from where the job is until it is <see cref="Finished"/>. A cancel or a failure keeps what
     /// is ready.</summary>
@@ -93,7 +103,7 @@ public sealed class QuestionJob
         {
             while (!state.Finished)
             {
-                var part = state.Parts.FirstOrDefault(p => !p.PassDone);
+                var part = state.Parts.FirstOrDefault(p => p.Statements.Any(s => !s.Done));
                 if (part is null)
                 {
                     EndPass();
@@ -122,12 +132,8 @@ public sealed class QuestionJob
             save(state);
         }
 
-        void Report(PartState part)
-        {
-            var pass = state.Parts.Where(p => !p.Dry).ToList();
-            report?.Report(new JobProgress(
-                state.Pass, pass.Count(p => p.PassDone), pass.Count, Ready, Target, part.Topic, PartsWithout));
-        }
+        void Report(PartState part) => report?.Report(new JobProgress(
+            state.Pass, Statements.Count(s => s.Done), Total, Ready, Target, part.Topic, Without.Count));
     }
 
     /// <summary>A new pack with everything the original had, and the new questions divided into batteries. The job
@@ -135,7 +141,7 @@ public sealed class QuestionJob
     public Pack Finish(Random random)
     {
         var pack = QuestionJobStore.ReadPack(packData);
-        var added = BatteryDivider.Divide(state.Parts.SelectMany(p => p.Questions).ToList(), pack.Batteries, random);
+        var added = BatteryDivider.Divide(Statements.SelectMany(s => s.Questions).ToList(), pack.Batteries, random);
         foreach (var question in added)
         {
             var domain = pack.Domains.FirstOrDefault(d => d.Name == question.Domain);
@@ -147,49 +153,46 @@ public sealed class QuestionJob
         return pack;
     }
 
+    /// <summary>Asks about the next statements of a part: those not yet tried in this pass, then those that gave
+    /// nothing.</summary>
     private async Task RoundAsync(
         QuestionGenerator generator, PartState part, Random random, CancellationToken cancel)
     {
-        // The model is told what was asked before: what the file has on the topic, then what came from this part.
-        List<Question> earlier =
-        [
-            .. existing.Where(q => q.Domain == part.Domain && q.Topic == part.Topic),
-            .. part.Questions,
-        ];
-        var before = part.PassCount;
-        await generator.WriteCheckedAsync(
-            new Domain { Name = part.Domain }, new Topic { Name = part.Topic }, part.Text, PerRound,
-            Angles[state.Pass - 1], earlier, random, cancel,
-            known: existing.Concat(state.Parts.SelectMany(p => p.Questions)),
-            keep: question =>
+        var left = part.Statements.Where(s => !s.Done).ToList();
+        var fewest = left.Min(s => s.Tries);
+        var round = left.Where(s => s.Tries == fewest).Take(PerRound).ToList();
+
+        await generator.WriteForStatementsAsync(
+            part.Domain, part.Topic, part.Text,
+            round.Select(s => (s.Text, (IReadOnlyList<Question>)s.Questions.ToList())).ToList(),
+            Kinds[state.Pass - 1],
+            existing.Concat(Statements.SelectMany(s => s.Questions)),
+            (i, question) =>
             {
-                part.Questions.Add(question);
-                part.PassCount++;
-            });
-        part.Empty = part.PassCount == before ? part.Empty + 1 : 0;
-        part.PassDone = part.PassCount >= PerPart || part.Empty >= EmptyRounds;
+                round[i].Questions.Add(question);
+                round[i].Done = true;
+            },
+            random, cancel);
+
+        foreach (var statement in round.Where(s => !s.Done))
+            statement.Done = ++statement.Tries >= Tries;
     }
 
     private void EndPass()
     {
-        // A whole pass that gave nothing is enough.
-        foreach (var part in state.Parts)
-            if (part.PassCount == 0)
-                part.Dry = true;
-        if (state.Pass >= Angles.Length || Ready >= Target || state.Parts.All(p => p.Dry))
+        if (state.Pass >= Kinds.Length || Ready >= Target || Total == 0)
         {
             state.Finished = true;
             return;
         }
         state.Pass++;
-        foreach (var part in state.Parts.Where(p => !p.Dry))
+        foreach (var statement in Statements)
         {
-            part.PassCount = 0;
-            part.Empty = 0;
-            part.PassDone = false;
+            statement.Tries = 0;
+            statement.Done = false;
         }
     }
 
     /// <summary>A pass number another version saved may be out of range here.</summary>
-    internal static int InRange(int pass) => Math.Clamp(pass, 1, Angles.Length);
+    internal static int InRange(int pass) => Math.Clamp(pass, 1, Kinds.Length);
 }
