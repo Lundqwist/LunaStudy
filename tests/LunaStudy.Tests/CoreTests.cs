@@ -1,3 +1,4 @@
+using System.Text.Json;
 using LunaStudy.Core;
 
 namespace LunaStudy.Tests;
@@ -277,9 +278,12 @@ public class CoreTests
                     """);
                 return Task.FromResult($$"""{"questions":[{{string.Join(',', items)}}]}""");
             }
-            var answers = prompt.Split('\n').Select(l => l.Trim()).Where(l => l.EndsWith(") Right"))
-                .Select(l => agree ? int.Parse(l[..l.IndexOf(')')]) : 0);
-            return Task.FromResult($$"""{"answers":[{{string.Join(',', answers)}}]}""");
+            var lines = prompt.Split('\n').Select(l => l.Trim()).ToList();
+            var right = lines.Single(l => l.EndsWith(") Right"));
+            // The longest line of the notes, so the quote is really there whether the fake agrees or not.
+            var quote = lines.TakeWhile(l => !l.StartsWith("Question: ")).MaxBy(l => l.Length)!;
+            var answer = agree ? int.Parse(right[..right.IndexOf(')')]) : 0;
+            return Task.FromResult(JsonSerializer.Serialize(new { quote, reason = "Because.", answer }));
         }
     }
 }
