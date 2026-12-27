@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace LunaStudy.Core;
 
@@ -8,7 +9,7 @@ namespace LunaStudy.Core;
 /// blind by the model, and kept only if it passes <see cref="AnswerCheck"/>.
 /// </summary>
 /// <param name="writtenBy">The name of the model, noted on each question.</param>
-public sealed class QuestionGenerator(ILanguageModel model, string writtenBy = "")
+public sealed partial class QuestionGenerator(ILanguageModel model, string writtenBy = "")
 {
     public const int BatchSize = 3;
     private const int MaxChunk = 6000;
@@ -21,12 +22,27 @@ public sealed class QuestionGenerator(ILanguageModel model, string writtenBy = "
         Use only facts stated in the notes. Never invent facts.
         Each question has exactly one correct answer and three wrong answers that are clearly wrong
         according to the notes, but believable to someone who has not studied.
+        A wrong option must not also do the job: no sibling tool or service that does the same, no broader term
+        that covers the correct answer, and no former name of the correct answer.
+        State in the question the condition that decides the answer, so that only one option meets it.
         Ask about understanding, often with a short realistic scenario. Do not mention "the notes".
+        A line such as "[Image: ...]" only says that a picture is there. Never ask about pictures.
         "why" says in one or two sentences why that wrong answer does not solve the question. State only what the
         notes support; if unsure, say what the wrong answer is for instead of what it cannot do.
         "explanation" says in one or two sentences what makes the correct answer correct.
         Keep answers similar in length. Do not use "all of the above" or "none of the above".
         """;
+
+    /// <summary>An option that points at the other options instead of answering.</summary>
+    [GeneratedRegex(
+        @"\b(all|none|any|both|neither) (of )?the above\b|\b(all|none|any|both|neither) of (these )?above\b" +
+        @"|^(all|none|both|neither|any) (of )?(these|them|the (other )?(options|answers|choices))( (are )?(correct|true))?\.?$" +
+        @"|\b(both|neither) [a-d] (and|nor|&) [a-d]\b|^[a-d] (and|&|och) [a-d]\.?$" +
+        @"|\b(alla|allt|inget|ingen|inga|samtliga|båda|bägge)( av)?( de)? ovan(stående)?\b" +
+        @"|^(alla|inget|ingen|inga|samtliga|båda|bägge)( av)? (dessa|de här|alternativen|svaren)( (är )?(rätt|korrekta))?\.?$" +
+        @"|\b(både|varken) [a-d] (och|eller) [a-d]\b",
+        RegexOptions.IgnoreCase)]
+    private static partial Regex PointsAtOptions();
 
     public async Task<List<Question>> GenerateAsync(
         Pack pack, int count, PackProgress progress, Random random,
@@ -77,20 +93,29 @@ public sealed class QuestionGenerator(ILanguageModel model, string writtenBy = "
     }
 
     /// <summary>The notes of a topic in parts small enough for the model.</summary>
-    public static IReadOnlyList<string> Chunks(Topic topic) => NoteChunker.Split(Notes(topic), MaxChunk);
+    public static IReadOnlyList<string> Chunks(Topic topic) => Chunks(topic, MaxChunk);
+
+    internal static IReadOnlyList<string> Chunks(Topic topic, int size) => NoteChunker.Split(Notes(topic), size);
 
     /// <summary>Writes questions from one part of the notes and returns those that pass the check.</summary>
     /// <param name="chunk">One of <see cref="Chunks"/>.</param>
     /// <param name="angle">A line on what kind of question to write, or empty.</param>
     /// <param name="earlier">Questions already written from this chunk, which are not asked again.</param>
+    /// <param name="known">Questions that may not be repeated in other words either. A repeat is not checked.</param>
+    /// <param name="keep">Told of each question as soon as it has passed, so that a cancel loses none.</param>
     public async Task<List<Question>> WriteCheckedAsync(
         Domain domain, Topic topic, string chunk, int count, string angle, IReadOnlyList<Question> earlier,
-        Random random, CancellationToken cancel = default)
+        Random random, CancellationToken cancel = default, IEnumerable<Question>? known = null,
+        Action<Question>? keep = null)
     {
         var kept = new List<Question>();
         foreach (var q in await WriteAsync(domain, topic, chunk, count, angle, earlier, cancel))
-            if (await AnswerCheck.CheckAsync(q, chunk, model, random, cancel) == CheckResult.Kept)
-                kept.Add(q);
+        {
+            if (known is not null && Duplicates.IsDuplicate(q, known.Concat(kept))) continue;
+            if (await AnswerCheck.CheckAsync(q, chunk, model, random, cancel) != CheckResult.Kept) continue;
+            kept.Add(q);
+            keep?.Invoke(q);
+        }
         return kept;
     }
 
@@ -123,18 +148,19 @@ public sealed class QuestionGenerator(ILanguageModel model, string writtenBy = "
             if (string.IsNullOrWhiteSpace(d.Question) || string.IsNullOrWhiteSpace(d.Correct) || d.Wrong is null) continue;
             List<Option> options =
             [
-                new(d.Correct.Trim(), true),
+                new(OneLine(d.Correct), true),
                 .. d.Wrong.Where(w => !string.IsNullOrWhiteSpace(w.Text))
-                    .Take(3).Select(w => new Option(w.Text.Trim(), false, w.Why?.Trim() ?? "")),
+                    .Take(3).Select(w => new Option(OneLine(w.Text), false, OneLine(w.Why))),
             ];
             if (options.Count < 4 || options.DistinctBy(o => o.Text, StringComparer.OrdinalIgnoreCase).Count() < 4) continue;
+            if (options.Any(o => PointsAtOptions().IsMatch(o.Text))) continue;
             questions.Add(new Question
             {
                 Domain = domain.Name,
                 Topic = topic.Name,
-                Text = d.Question.Trim(),
+                Text = OneLine(d.Question),
                 Options = options,
-                Explanation = d.Explanation?.Trim() ?? "",
+                Explanation = OneLine(d.Explanation),
                 Source = QuestionSource.Generated,
                 WrittenBy = writtenBy,
             });
@@ -147,11 +173,22 @@ public sealed class QuestionGenerator(ILanguageModel model, string writtenBy = "
     /// there can be hundreds, and the model would learn from itself.</summary>
     private static string Notes(Topic topic)
     {
-        var notes = new StringBuilder().Append(topic.Notes);
+        // Image lines keep their description only: the model cannot see the picture, and a file name says nothing.
+        var notes = new StringBuilder().AppendJoin('\n', topic.Notes.ToString().Split('\n').Select(line =>
+        {
+            var text = line.TrimEnd();
+            return ResearchParser.ImageDescription(text) is { } description
+                ? $"[Image: {description}]{line[text.Length..]}"
+                : line;
+        }));
         foreach (var q in topic.Questions.Where(q => q.WrittenBy.Length == 0 && q.Explanation.Length > 0))
             notes.Append($"Fact: {q.Explanation}\n");
         return notes.ToString();
     }
+
+    /// <summary>As it is saved in a research file, so that the question is the same when read back.</summary>
+    private static string OneLine(string? text) =>
+        string.Join(' ', (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     private static T? Read<T>(string json) where T : class
     {
