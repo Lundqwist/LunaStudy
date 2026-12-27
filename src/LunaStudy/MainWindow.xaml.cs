@@ -22,6 +22,7 @@ public partial class MainWindow : Window
         var services = new ServiceCollection();
         services.AddWpfBlazorWebView();
         services.AddSingleton<IDevice, WindowsDevice>();
+        services.AddSingleton<BackButton>();
         services.AddSingleton(new ProgressStore(Path.Combine(data, "progress.json")));
         services.AddSingleton(new PackLibrary(
             Path.Combine(AppContext.BaseDirectory, "research"), Path.Combine(data, "research")));

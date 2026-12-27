@@ -6,6 +6,7 @@
 @inject PackLibrary Library
 @inject OllamaClient Ollama
 @inject IDevice Device
+@inject BackButton BackButton
 
 <header class="site-header">
     <div class="site-header-inner">
@@ -347,6 +348,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        BackButton.Add(GoBack);
         data = Store.Load();
         message = Store.LoadWarning;
         LoadPacks(data.Settings.Pack);
@@ -538,6 +540,26 @@
         screen = Screen.Home;
     }
 
+    /// <summary>What the device's back button does here. False on the home screen, which it leaves.</summary>
+    private bool GoBack()
+    {
+        if (screen == Screen.Home) return false;
+        if (screen == Screen.Writing)
+        {
+            writing?.Cancel();
+            return true;
+        }
+        // The last answer is given, so the session goes into the history as after "See the result".
+        if (screen == Screen.Quiz && session!.Finished)
+        {
+            progress.Complete(DateTime.Now);
+            Store.Save(data);
+        }
+        Home();
+        StateHasChanged();
+        return true;
+    }
+
     private static int Number(ChangeEventArgs e) => int.Parse((string)e.Value!);
 
     private void Change(Action<Settings> change)
@@ -607,5 +629,9 @@
 
     private Task Open(string url) => Device.OpenLinkAsync(url);
 
-    public void Dispose() => writing?.Cancel();
+    public void Dispose()
+    {
+        BackButton.Remove(GoBack);
+        writing?.Cancel();
+    }
 }
