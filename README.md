@@ -5,10 +5,11 @@ A small Windows study program for certification exams, starting with Microsoft A
 ## How it works
 
 - Random questions in sessions of 10 to 50, spread over the exam areas by their weight.
+- Every session is a new draw: no session has the same set of questions as an earlier one.
 - A wrong answer is explained at once: why your choice is wrong and what the right answer is.
 - Every question has one extra answer that is ridiculously made up.
-- Every session gets a score and a rank. Under 90 %, the whole session comes back until you pass it.
-- You are ready after 3 new sessions (or 2, your choice) at 90 % or more. Redone sessions do not count.
+- Every session gets a score and a rank. 90 % is needed to pass.
+- You are ready after 3 sessions (or 2, your choice) at 90 % or more.
 - Questions can be written fresh for each session by a local model in [Ollama](https://ollama.com/download).
 - New research is a Markdown file you import: see [docs/FORMAT.md](docs/FORMAT.md).
 
