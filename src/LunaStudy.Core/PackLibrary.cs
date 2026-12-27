@@ -40,17 +40,44 @@ public sealed class PackLibrary(string builtInFolder, string importFolder)
     /// <param name="name">The file name or title, used if the research has no title.</param>
     public Pack Import(string name, byte[] data)
     {
-        if (Path.GetExtension(name).ToLowerInvariant() is ".md" or ".zip") name = Path.GetFileNameWithoutExtension(name);
+        var extension = Path.GetExtension(name).ToLowerInvariant();
+        if (extension is ".md" or ".zip") name = Path.GetFileNameWithoutExtension(name);
         var isZip = data.AsSpan().StartsWith("PK\u0003\u0004"u8) || data.AsSpan().StartsWith("PK\u0005\u0006"u8);
-        return isZip ? ImportZip(data, name) : Import(Decode(data), name);
+        if (isZip) return ImportZip(data, name);
+        try
+        {
+            return Import(Decode(data), name);
+        }
+        // Named as a zip, but neither a zip nor research.
+        catch (InvalidDataException e) when (extension == ".zip")
+        {
+            throw UnreadableZip(e);
+        }
+    }
+
+    private static InvalidDataException UnreadableZip(Exception cause) =>
+        new("The zip file is damaged or is not a zip file.", cause);
+
+    /// <summary>Runs a step that reads the zip itself. .NET's own message is a text key in a trimmed app, so it
+    /// is replaced.</summary>
+    private static T ReadZip<T>(Func<T> read)
+    {
+        try
+        {
+            return read();
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            throw UnreadableZip(e);
+        }
     }
 
     private Pack ImportZip(byte[] data, string fallbackTitle)
     {
-        using var zip = new ZipArchive(new MemoryStream(data), ZipArchiveMode.Read);
+        using var zip = ReadZip(() => new ZipArchive(new MemoryStream(data), ZipArchiveMode.Read));
         // Some Windows tools write "\" in the names. They are only looked up, never used as paths to write to.
         var entries = new Dictionary<string, ZipArchiveEntry>(StringComparer.Ordinal);
-        foreach (var entry in zip.Entries) entries.TryAdd(entry.FullName.Replace('\\', '/'), entry);
+        foreach (var entry in ReadZip(() => zip.Entries)) entries.TryAdd(entry.FullName.Replace('\\', '/'), entry);
 
         var research = entries.Keys.Where(n => n.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
             && PackFile.IsSafePath(n) && n.Count(c => c == '/') <= 1
@@ -64,8 +91,11 @@ public sealed class PackLibrary(string builtInFolder, string importFolder)
         var left = PackFile.MaxUnpackedBytes;
         byte[] Unpack(ZipArchiveEntry entry, int max)
         {
-            using var stream = entry.Open();
-            var bytes = PackFile.ReadUpTo(stream, Math.Min(max, left + 1));
+            var bytes = ReadZip(() =>
+            {
+                using var stream = entry.Open();
+                return PackFile.ReadUpTo(stream, Math.Min(max, left + 1));
+            });
             if (bytes.Length > left) throw new InvalidDataException("The zip holds more than 100 MB unpacked.");
             left -= bytes.Length;
             // .NET stops at the size the zip states, so a wrong size cuts the entry short without an error. The

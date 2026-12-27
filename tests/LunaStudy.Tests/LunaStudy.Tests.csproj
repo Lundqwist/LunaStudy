@@ -20,6 +20,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\LunaStudy.Core\LunaStudy.Core.csproj" />
+    <!-- For the parts of the screens that can be tested without one. -->
+    <ProjectReference Include="..\..\src\LunaStudy.UI\LunaStudy.UI.csproj" />
   </ItemGroup>
 
 </Project>

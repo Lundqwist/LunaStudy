@@ -1,6 +1,6 @@
 # LunaStudy
 
-A small Windows study program for certification exams, starting with Microsoft AZ-900 (Azure Fundamentals).
+A small study program for Windows and Android for certification exams, starting with Microsoft AZ-900 (Azure Fundamentals).
 
 ## How it works
 
@@ -47,6 +47,24 @@ dotnet publish src/LunaStudy -c Release -r win-x64 --self-contained -o publish
 ```
 
 Progress and imported research are kept in `%APPDATA%\LunaStudy`.
+
+## Build for Android
+
+The Android app (Android 10 or later) has the same screens. It is not part of `LunaStudy.slnx`, so the
+commands above need no Android tools. It needs the .NET `maui-android` workload, the Android SDK and the JDK
+in Android Studio; the script has parameters for other places.
+
+```powershell
+dotnet workload install maui-android
+./scripts/build-android.ps1
+```
+
+The script prints the path of the signed APK. It is signed with the build tools' standard key on the PC that
+built it. An APK built on another PC has another key, so Android refuses it as an update. Uninstalling first
+erases progress and imported research.
+
+On Android the app is in test-only mode unless Ollama answers on the same device. Research files are chosen
+with the system's file picker, so the app asks for no access to storage.
 
 ## Disclaimer
 

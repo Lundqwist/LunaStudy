@@ -37,13 +37,13 @@ public sealed class OllamaClient(HttpClient http) : ILanguageModel
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
             timeout.CancelAfter(TimeSpan.FromSeconds(3));
-            var tags = await http.GetFromJsonAsync<Tags>("api/tags", timeout.Token);
-            var models = tags?.Models?.Select(m => m.Name)
+            var tags = await CallAsync(t => http.GetFromJsonAsync<Tags>("api/tags", t), timeout.Token);
+            var models = tags?.Models?.Select(m => m?.Name).OfType<string>()
                 .Where(n => !n.Contains("embed", StringComparison.OrdinalIgnoreCase))
                 .Order().ToList() ?? [];
             return new OllamaStatus(true, models);
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException && !cancel.IsCancellationRequested)
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException && !cancel.IsCancellationRequested)
         {
             return new OllamaStatus(false, []);
         }
@@ -64,16 +64,42 @@ public sealed class OllamaClient(HttpClient http) : ILanguageModel
                 new { role = "user", content = prompt },
             },
         };
-        using var response = await http.PostAsJsonAsync("api/chat", request, cancel);
-        if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException(
-                $"Ollama answered {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(cancel)}");
-        var chat = await response.Content.ReadFromJsonAsync<Chat>(cancel);
-        return chat?.Message.Content ?? "";
+        return await CallAsync(async t =>
+        {
+            using var response = await http.PostAsJsonAsync("api/chat", request, t);
+            if (!response.IsSuccessStatusCode)
+                // The status code tells the screen that this message is ours and can be shown.
+                throw new HttpRequestException(
+                    $"Ollama answered {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(t)}",
+                    null, response.StatusCode);
+            var chat = await response.Content.ReadFromJsonAsync<Chat>(t);
+            return chat?.Message.Content ?? "";
+        }, cancel);
     }
 
-    private sealed record Tags([property: JsonPropertyName("models")] List<Tag>? Models);
-    private sealed record Tag([property: JsonPropertyName("name")] string Name);
+    /// <summary>Every call goes through here, so that it only fails with what .NET promises: an
+    /// <see cref="OperationCanceledException"/> when cancelled, otherwise an <see cref="HttpRequestException"/>
+    /// (or a <see cref="JsonException"/> for a reply that cannot be read). Some platforms throw their own.</summary>
+    private static async Task<T> CallAsync<T>(Func<CancellationToken, Task<T>> call, CancellationToken cancel)
+    {
+        try
+        {
+            // Android goes on reading a reply after it is cancelled, so the wait is ended here too.
+            return await call(cancel).WaitAsync(cancel);
+        }
+        catch (Exception e) when (cancel.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("The call to Ollama was cancelled.", e, cancel);
+        }
+        // An IOException inside means the connection broke during the reply, told in words only a developer knows.
+        catch (Exception e) when (e is not (JsonException or HttpRequestException { InnerException: not IOException }))
+        {
+            throw new HttpRequestException("The connection to Ollama failed.", e);
+        }
+    }
+
+    private sealed record Tags([property: JsonPropertyName("models")] List<Tag?>? Models);
+    private sealed record Tag([property: JsonPropertyName("name")] string? Name);
     private sealed record Chat([property: JsonPropertyName("message")] Message Message);
     private sealed record Message([property: JsonPropertyName("content")] string Content);
 }

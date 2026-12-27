@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Navy bars with light icons from the first frame, before the app has started. MAUI still sees its start
+         theme here and changes to its normal one. -->
+    <style name="LunaStudy.SplashTheme" parent="Maui.SplashTheme">
+        <item name="android:statusBarColor">@color/colorPrimaryDark</item>
+        <item name="android:navigationBarColor">@color/colorPrimaryDark</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>

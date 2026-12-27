@@ -1,5 +1,7 @@
 @using Microsoft.JSInterop
+@implements IDisposable
 @inject IJSRuntime JS
+@inject BackButton BackButton
 
 @* A question's images. Each can be enlarged over the whole window. Nothing here is tied to Windows. *@
 
@@ -64,6 +66,18 @@
     private ElementReference picture;
     private bool showViewer;
     private Item? refocus;
+
+    protected override void OnInitialized() => BackButton.Add(CloseOnBack);
+
+    public void Dispose() => BackButton.Remove(CloseOnBack);
+
+    private bool CloseOnBack()
+    {
+        if (enlarged is null) return false;
+        Close();
+        StateHasChanged();
+        return true;
+    }
 
     protected override void OnParametersSet()
     {

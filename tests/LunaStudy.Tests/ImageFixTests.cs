@@ -354,4 +354,156 @@ public sealed class ImageFixTests : IDisposable
                 Convert.ToHexString(SHA256.HashData(Bytes(string.Join(',',
                     pack.Questions.Select(q => q.Id).Order(StringComparer.Ordinal))))));
     }
+
+    // ---- Zips that cannot be read ----
+
+    private const string Unreadable = "The zip file is damaged or is not a zip file.";
+
+    private static byte[] Junk(int length)
+    {
+        var junk = new byte[length];
+        new Random(1).NextBytes(junk);
+        return junk;
+    }
+
+    private Dictionary<string, string> Files() => Directory.EnumerateFiles(imports, "*", SearchOption.AllDirectories)
+        .ToDictionary(f => f, f => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(f))));
+
+    /// <summary>Imports over an earlier pack. It must fail with the message and leave that pack as it was.</summary>
+    private void FailsAndKeepsTheEarlierPack(string message, byte[] data, string name = "Exam.zip")
+    {
+        library.Import("Exam", Pack("Exam", "old", "zip"));
+        var before = Files();
+
+        var error = Assert.Throws<InvalidDataException>(() => library.Import(name, data));
+
+        Assert.Equal(message, error.Message);
+        Assert.Equal(before, Files());
+        Assert.Equal(1, Stored());
+        Assert.Equal("Version old?", Loaded()["Exam"]);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(30)]
+    [InlineData(100_000)]
+    public void A_zip_start_followed_by_random_bytes_is_unreadable(int length) =>
+        FailsAndKeepsTheEarlierPack(Unreadable, [.. "PK\u0003\u0004"u8, .. Junk(length)]);
+
+    [Theory]
+    [InlineData("only the start")]
+    [InlineData("half")]
+    [InlineData("without the end record")]
+    [InlineData("one byte short")]
+    public void A_truncated_zip_is_unreadable(string cut)
+    {
+        var zip = Pack("Exam", "new", "zip");
+        var length = cut switch
+        {
+            "only the start" => 4,
+            "half" => zip.Length / 2,
+            "without the end record" => zip.Length - 22,
+            _ => zip.Length - 1,
+        };
+
+        FailsAndKeepsTheEarlierPack(Unreadable, zip[..length]);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    [InlineData(18)]
+    [InlineData(5000)]
+    public void An_end_record_followed_by_junk_is_unreadable(int length)
+    {
+        var junk = new byte[length];
+        Array.Fill(junk, (byte)0xAB);
+
+        FailsAndKeepsTheEarlierPack(Unreadable, [.. "PK\u0005\u0006"u8, .. junk]);
+    }
+
+    /// <summary>Overwrites the compressed bytes of an entry with ones that cannot be unpacked.</summary>
+    private static byte[] CorruptStream(byte[] zip, string name)
+    {
+        var wanted = Bytes(name);
+        for (var i = 0; i + 30 + wanted.Length <= zip.Length; i++)
+        {
+            if (!zip.AsSpan(i).StartsWith("PK\u0003\u0004"u8) || !zip.AsSpan(i + 30, wanted.Length).SequenceEqual(wanted))
+                continue;
+            Assert.Equal(8, BitConverter.ToUInt16(zip, i + 8)); // Deflate.
+            var size = BitConverter.ToInt32(zip, i + 18);
+            Assert.True(size > 0);
+            zip.AsSpan(i + 30 + BitConverter.ToUInt16(zip, i + 26) + BitConverter.ToUInt16(zip, i + 28), size).Fill(0xFF);
+            return zip;
+        }
+        throw new InvalidOperationException($"No entry named {name}.");
+    }
+
+    [Theory]
+    [InlineData("exam.md")]
+    [InlineData("a.png")]
+    public void A_corrupt_compressed_stream_is_unreadable(string entry)
+    {
+        var zip = Zip(CompressionLevel.Optimal, ("exam.md", Bytes(Pictured)), ("a.png", Png(new string('a', 2000))));
+
+        FailsAndKeepsTheEarlierPack(Unreadable, CorruptStream(zip, entry));
+    }
+
+    [Theory]
+    [InlineData("random", "x.zip")]
+    [InlineData("random", "Exam.ZIP")]
+    [InlineData("empty", "x.zip")]
+    [InlineData("text", "Exam.zip")]
+    [InlineData("web page", "x.zip")]
+    public void Junk_named_as_a_zip_is_unreadable(string kind, string name) =>
+        FailsAndKeepsTheEarlierPack(Unreadable, kind switch
+        {
+            "random" => Junk(5000),
+            "empty" => [],
+            "text" => Bytes("Just a shopping list."),
+            _ => Bytes("<html><body>Not found</body></html>"),
+        }, name);
+
+    // ---- The app's own messages about a zip ----
+
+    private const string OneResearchFile = "A zip needs exactly one .md file, at the top or in one folder.";
+
+    [Fact]
+    public void A_zip_without_a_research_file_says_so() =>
+        FailsAndKeepsTheEarlierPack(OneResearchFile, Zip(("a.png", Png("a"))));
+
+    [Fact]
+    public void An_empty_zip_says_it_has_no_research_file()
+    {
+        byte[] empty = Zip();
+
+        FailsAndKeepsTheEarlierPack(OneResearchFile, empty);
+    }
+
+    [Fact]
+    public void A_zip_with_two_research_files_says_so() =>
+        FailsAndKeepsTheEarlierPack(OneResearchFile,
+            Zip(("exam.md", Bytes(Text("Exam", "new"))), ("other.md", Bytes(Text("Exam", "other")))));
+
+    [Fact]
+    public void A_zip_over_100_MB_unpacked_says_so() =>
+        FailsAndKeepsTheEarlierPack("The zip holds more than 100 MB unpacked.",
+            Zip(("exam.md", new byte[100 * MB + 1])));
+
+    [Fact]
+    public void A_wrong_research_checksum_in_a_file_named_zip_keeps_its_message() =>
+        FailsAndKeepsTheEarlierPack("The research file in the zip is damaged.",
+            WrongChecksum(Zip(("exam.md", Bytes(Text("Exam", "new")))), "exam.md"));
+
+    [Theory]
+    [InlineData("Exam", "Exam")]
+    [InlineData(null, "x")]
+    public void Research_text_named_as_a_zip_is_imported(string? title, string expected)
+    {
+        var pack = library.Import("x.zip", Bytes(Text(title, "plain")));
+
+        Assert.Equal(expected, pack.Title);
+        Assert.Equal("Version plain?", Loaded()[expected]);
+    }
 }
