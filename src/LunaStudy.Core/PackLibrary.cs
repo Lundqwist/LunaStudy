@@ -133,7 +133,7 @@ public sealed class PackLibrary(string builtInFolder, string importFolder)
             var name = FreeName(pack.Title, earlier);
             // A title taken from the file name is read back from the stored name. Written into the file, it stays
             // when the two differ. Last, so that the line numbers in warnings are the same.
-            if (name != pack.Title && ResearchParser.Parse(text, "").Title.Length == 0)
+            if (name != pack.Title && ResearchParser.Parse(text, name).Title != pack.Title)
                 text += $"\n# {pack.Title.ReplaceLineEndings(" ")}\n";
             var target = Path.Combine(importFolder, name + extension);
             write(staging, text);

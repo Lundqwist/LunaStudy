@@ -28,8 +28,10 @@ public static partial class ResearchParser
     [GeneratedRegex(@"\\([\[\]\\])")]
     private static partial Regex EscapedInDescription();
 
+    private const string DefaultTitle = "Study pack";
+
     /// <param name="images">Gives the bytes of an image file, or null. Without it no image is found.</param>
-    public static Pack Parse(string markdown, string fallbackTitle = "Study pack", Func<string, byte[]?>? images = null)
+    public static Pack Parse(string markdown, string fallbackTitle = DefaultTitle, Func<string, byte[]?>? images = null)
     {
         var pack = new Pack();
         if (images is not null) pack.ImageSource = images;
@@ -121,7 +123,9 @@ public static partial class ResearchParser
 
         Finish();
         pack.Intro = string.Join("\n", intro).Trim('\n');
-        if (pack.Title.Length == 0) pack.Title = fallbackTitle;
+        // Cleaned as a "# " line is, so that a title from a file name is the same after a reload.
+        if (pack.Title.Length == 0) pack.Title = fallbackTitle.Trim();
+        if (pack.Title.Length == 0) pack.Title = DefaultTitle;
         foreach (var d in pack.Domains)
             d.Topics.RemoveAll(t => t.Notes.Length == 0 && t.Questions.Count == 0);
         pack.Domains.RemoveAll(d => d.Topics.Count == 0);
