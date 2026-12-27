@@ -82,8 +82,8 @@ button.primary { font-weight: 500; }
 button.primary:hover:not(:disabled) { background: var(--gold-soft); }
 button:disabled { opacity: 0.45; cursor: default; }
 button.quiet { border-color: var(--navy-light); color: var(--text-muted); }
-select { background: var(--navy-deep); padding: 0.35rem 0.6rem; border-color: var(--navy-light); }
-label.field { display: grid; gap: 0.25rem; color: var(--gold); font-size: 0.9rem; }
+select { max-width: 100%; background: var(--navy-deep); padding: 0.35rem 0.6rem; border-color: var(--navy-light); }
+label.field { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 100%; gap: 0.25rem; color: var(--gold); font-size: 0.9rem; }
 
 .moons { display: flex; gap: 0.6rem; margin: 0.5rem 0; }
 .moon { width: 2rem; height: 2rem; border-radius: 50%; border: 1px solid var(--gold); }
@@ -116,6 +116,8 @@ table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
 th, td { padding: 0.45rem 0.75rem; border-bottom: 1px solid var(--navy-light); text-align: left; }
 th { color: var(--gold); font-weight: 500; }
 th:not(:first-child), td:not(:first-child) { text-align: right; }
+.history td:first-child { overflow-wrap: anywhere; }
+.history td:not(:first-child), .nowrap { white-space: nowrap; }
 
 code { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; background: var(--navy-deep); padding: 0.1em 0.4em; border-radius: 3px; user-select: all; }
 

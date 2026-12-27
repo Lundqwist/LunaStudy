@@ -50,6 +50,10 @@ public static class QuestionBank
         return Regex.Replace(term.Definition, Regex.Escape(bare), "___", RegexOptions.IgnoreCase);
     }
 
+    /// <summary>What a session on <paramref name="battery"/> is drawn from: its questions, or the whole bank if it is empty.</summary>
+    public static List<Question> FromBattery(IEnumerable<Question> bank, string battery) =>
+        bank.Where(q => battery.Length == 0 || q.Battery == battery).DistinctBy(q => q.Id).ToList();
+
     public static List<T> Shuffle<T>(IEnumerable<T> items, Random random)
     {
         var array = items.ToArray();

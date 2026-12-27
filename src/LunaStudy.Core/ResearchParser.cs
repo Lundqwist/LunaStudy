@@ -17,12 +17,19 @@ public static partial class ResearchParser
     [GeneratedRegex(@"^\s+[-*]\s+(?<why>.+)$")]
     private static partial Regex WhyLine();
 
+    /// <summary>A "#" line in the notes, kept from being a heading by a backslash.</summary>
+    [GeneratedRegex(@"^\\+#")]
+    private static partial Regex EscapedHash();
+
     public static Pack Parse(string markdown, string fallbackTitle = "Study pack")
     {
         var pack = new Pack();
         Domain? domain = null;
         Topic? topic = null;
         Draft? draft = null;
+        var intro = new List<string>();
+        // Blank lines are only kept once more notes follow them.
+        var blanks = 0;
         var lines = markdown.ReplaceLineEndings("\n").Split('\n');
 
         for (var i = 0; i < lines.Length; i++)
@@ -48,8 +55,14 @@ public static partial class ResearchParser
                 var weight = m.Groups["weight"].Success
                     ? double.Parse(m.Groups["weight"].Value, System.Globalization.CultureInfo.InvariantCulture)
                     : 1;
-                domain = new Domain { Name = m.Groups["name"].Value, Weight = weight };
-                pack.Domains.Add(domain);
+                var name = m.Groups["name"].Value;
+                // A repeated area continues the first one, and keeps its weight.
+                domain = pack.Domains.FirstOrDefault(d => d.Name == name);
+                if (domain is null)
+                {
+                    domain = new Domain { Name = name, Weight = weight };
+                    pack.Domains.Add(domain);
+                }
                 topic = null;
             }
             else if (line.StartsWith("# "))
@@ -60,22 +73,36 @@ public static partial class ResearchParser
             {
                 draft.Read(line);
             }
-            else if (line.Length > 0 && domain is not null)
+            else if (domain is null)
+            {
+                intro.Add(Unescape(line));
+            }
+            else if (line.Length == 0)
+            {
+                blanks++;
+            }
+            else
             {
                 topic ??= AddTopic(domain.Name);
                 var term = TermLine().Match(line);
                 if (term.Success)
                     topic.Terms.Add(new Term(term.Groups["term"].Value.Trim(), term.Groups["def"].Value.Trim()));
-                topic.Notes.AppendLine(line);
+                if (topic.Notes.Length > 0)
+                    for (var b = 0; b < blanks; b++) topic.Notes.AppendLine();
+                blanks = 0;
+                topic.Notes.AppendLine(Unescape(line));
             }
         }
 
         Finish();
+        pack.Intro = string.Join("\n", intro).Trim('\n');
         if (pack.Title.Length == 0) pack.Title = fallbackTitle;
         foreach (var d in pack.Domains)
             d.Topics.RemoveAll(t => t.Notes.Length == 0 && t.Questions.Count == 0);
         pack.Domains.RemoveAll(d => d.Topics.Count == 0);
         return pack;
+
+        static string Unescape(string line) => EscapedHash().IsMatch(line) ? line[1..] : line;
 
         Topic AddTopic(string name)
         {
@@ -112,6 +139,8 @@ public static partial class ResearchParser
                 Options = d.Options,
                 Explanation = string.Join(" ", d.Explanation),
                 Source = QuestionSource.Written,
+                Battery = d.Battery,
+                WrittenBy = d.WrittenBy,
             });
         }
     }
@@ -122,6 +151,8 @@ public static partial class ResearchParser
         public int Line { get; } = line;
         public List<Option> Options { get; } = [];
         public List<string> Explanation { get; } = [];
+        public string Battery { get; private set; } = "";
+        public string WrittenBy { get; private set; } = "";
 
         public void Read(string line)
         {
@@ -138,7 +169,11 @@ public static partial class ResearchParser
                 Options[^1] = Options[^1] with { Why = why.Groups["why"].Value.Trim() };
                 return;
             }
-            if (line.StartsWith('>')) Explanation.Add(line.TrimStart('>', ' '));
+            if (line.StartsWith('>')) Explanation.Add(line[1..].TrimStart());
+            else if (Options.Count > 0 && line.StartsWith("Battery:", StringComparison.OrdinalIgnoreCase))
+                Battery = line["Battery:".Length..].Trim();
+            else if (Options.Count > 0 && line.StartsWith("Written by:", StringComparison.OrdinalIgnoreCase))
+                WrittenBy = line["Written by:".Length..].Trim();
             // Text before the first option continues the question.
             else if (Options.Count == 0) Text += " " + line.Trim();
         }

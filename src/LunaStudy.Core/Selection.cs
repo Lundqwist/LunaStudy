@@ -1,8 +1,13 @@
+using System.Security.Cryptography;
+using System.Text;
+
 namespace LunaStudy.Core;
 
 /// <summary>Picks which questions, or which topics, a new session covers.</summary>
 public static class Selection
 {
+    private const int Attempts = 100;
+
     /// <summary>Splits a session over the domains in proportion to their exam weight.</summary>
     public static Dictionary<string, int> PerDomain(IReadOnlyList<Domain> domains, int count)
     {
@@ -15,9 +20,52 @@ public static class Selection
         return result;
     }
 
+    /// <summary>Tells sets of questions apart, whatever their order.</summary>
+    public static string SetKey(IEnumerable<Question> questions) => Convert.ToHexString(SHA256.HashData(
+        Encoding.UTF8.GetBytes(string.Join(',', questions.Select(q => q.Id).Distinct().Order(StringComparer.Ordinal)))));
+
+    /// <summary>A set of questions that no earlier session had, or null if none was found.
+    /// <paramref name="pool"/> is what may be drawn from: the whole bank or a part of it.
+    /// <paramref name="written"/> are questions made for this session, topped up from the pool.</summary>
+    public static List<Question>? Draw(Pack pack, IReadOnlyList<Question> pool, int count, PackProgress progress,
+        Random random, IReadOnlyList<Question>? written = null)
+    {
+        var kept = (written ?? []).DistinctBy(q => q.Id).Take(count).ToList();
+        var keptIds = kept.Select(q => q.Id).ToHashSet();
+        var others = pool.DistinctBy(q => q.Id).Where(q => !keptIds.Contains(q.Id)).ToList();
+        if (kept.Count + others.Count == 0) return null;
+
+        bool IsNew(List<Question> questions) => !progress.UsedSets.Contains(SetKey(questions));
+
+        List<Question> set = [];
+        for (var attempt = 0; attempt < Attempts; attempt++)
+        {
+            set = [.. kept, .. Pick(pack, others, count - kept.Count, progress, random)];
+            if (IsNew(set)) return set;
+        }
+
+        // Exchange one question at a time: drawn ones before written ones, and within the same area first.
+        var outside = QuestionBank.Shuffle(others.Except(set), random);
+        foreach (var sameArea in new[] { true, false })
+            for (var n = 0; n < set.Count; n++)
+            {
+                var i = (kept.Count + n) % set.Count;
+                foreach (var q in outside.Where(q => q.Domain == set[i].Domain == sameArea))
+                {
+                    var exchanged = set.ToList();
+                    exchanged[i] = q;
+                    if (IsNew(exchanged)) return exchanged;
+                }
+            }
+        return null;
+    }
+
     public static List<Question> Pick(Pack pack, IReadOnlyList<Question> bank, int count, PackProgress progress, Random random)
     {
+        bank = bank.DistinctBy(q => q.Id).ToList();
         count = Math.Min(count, bank.Count);
+        // Unseen questions, then those answered rightly, then missed ones.
+        int Fill(Question q) => progress.Questions.TryGetValue(q.Id, out var s) ? (s.LastCorrect ? 1 : 2) : 0;
         // Missed questions first, then unseen ones, then the longest unseen.
         var ranked = QuestionBank.Shuffle(bank, random)
             .OrderBy(q => progress.Questions.TryGetValue(q.Id, out var s) ? (s.LastCorrect ? 2 : 0) : 1)
@@ -31,12 +79,11 @@ public static class Selection
             // Keep missed questions to at most half, so a session is never only old mistakes.
             var missed = inDomain.Where(q => progress.Questions.TryGetValue(q.Id, out var s) && !s.LastCorrect)
                 .Take((wanted + 1) / 2).ToList();
-            var rest = inDomain.Except(missed)
-                .OrderBy(q => progress.Questions.ContainsKey(q.Id) ? 1 : 0);
+            var rest = inDomain.Except(missed).OrderBy(Fill);
             picked.AddRange(missed.Concat(rest).Take(wanted));
         }
         // A small domain may not have enough questions.
-        picked.AddRange(ranked.Except(picked).Take(count - picked.Count));
+        picked.AddRange(ranked.Except(picked).OrderBy(Fill).Take(count - picked.Count));
         return QuestionBank.Shuffle(picked, random);
     }
 

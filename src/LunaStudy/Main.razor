@@ -33,28 +33,28 @@
             <div class="moons" aria-hidden="true">
                 @for (var i = 0; i < data.Settings.PassesNeeded; i++)
                 {
-                    <span class="moon @(i < progress.Passes ? "full" : "")"></span>
+                    <span class="moon @(i < Passes ? "full" : "")"></span>
                 }
             </div>
             <p>
                 @if (Ready)
                 {
-                    <strong>You are ready: @progress.Passes sessions passed with 90 % or more. Book the exam.</strong>
+                    <strong>You are ready: @Passes sessions @(data.Settings.PassesInARow ? "in a row passed" : "passed in total") with 90 % or more. Book the exam.</strong>
                 }
                 else
                 {
-                    <span>@progress.Passes of @data.Settings.PassesNeeded test sessions passed with 90 % or more.</span>
+                    <span>@Passes of @data.Settings.PassesNeeded sessions @(data.Settings.PassesInARow ? "in a row passed" : "passed in total") with 90 % or more.</span>
                 }
             </p>
             <div class="row">
                 <button class="primary" @onclick="StartAsync">
-                    @(progress.Active is not null ? "Continue session" : progress.PendingRedo is not null ? "Redo the failed session" : "Start a session")
+                    @(progress.Active is not null ? "Continue session" : "Start a session")
                 </button>
-                @if (progress.PendingRedo is not null && progress.Active is null)
-                {
-                    <span class="muted small">It must reach 90 % before a new session opens. A redo does not count as a pass.</span>
-                }
             </div>
+            @if (poolSize > 0 && poolSize < 3 * data.Settings.QuestionsPerSession)
+            {
+                <p class="muted small">Only @poolSize questions: sessions will be much alike. More questions are needed for real variation.</p>
+            }
         </div>
 
         @if (ollama is { Running: false } || ollama is { Models.Count: 0 })
@@ -96,6 +96,18 @@
                         }
                     </select>
                 </label>
+                @if (batteries.Count > 0)
+                {
+                    <label class="field">Test on
+                        <select value="@battery" @onchange="SelectBattery">
+                            <option value="">All questions</option>
+                            @foreach (var (name, size) in batteries)
+                            {
+                                <option value="@name">@name (@size questions)</option>
+                            }
+                        </select>
+                    </label>
+                }
                 <label class="field">Questions per session
                     <select value="@data.Settings.QuestionsPerSession" @onchange="@(e => Change(s => s.QuestionsPerSession = Number(e)))">
                         @foreach (var n in new[] { 10, 20, 30, 40, 50 })
@@ -108,6 +120,12 @@
                     <select value="@data.Settings.PassesNeeded" @onchange="@(e => Change(s => s.PassesNeeded = Number(e)))">
                         <option value="2">2</option>
                         <option value="3">3</option>
+                    </select>
+                </label>
+                <label class="field">Count passes
+                    <select value="@(data.Settings.PassesInARow ? "row" : "total")" @onchange="@(e => Change(s => s.PassesInARow = (string)e.Value! == "row"))">
+                        <option value="total">In total</option>
+                        <option value="row">In a row</option>
                     </select>
                 </label>
                 @if (ollama is { Models.Count: > 0 })
@@ -136,12 +154,12 @@
         @if (progress.History.Count > 0)
         {
             <h2>Latest sessions</h2>
-            <table>
+            <table class="history">
                 <tr><th>When</th><th>Score</th><th>Result</th></tr>
                 @foreach (var r in progress.History.AsEnumerable().Reverse().Take(10))
                 {
                     <tr>
-                        <td>@r.When.ToString("yyyy-MM-dd HH:mm")@(r.IsRedo ? " (redo)" : "")</td>
+                        <td><span class="nowrap">@r.When.ToString("yyyy-MM-dd HH:mm")</span>@(r.IsRedo ? " (redo)" : "")@(r.Battery.Length > 0 ? $" ({r.Battery})" : "")</td>
                         <td>@r.Correct / @r.Total (@Math.Floor(r.Percent) %)</td>
                         <td>@(r.Passed ? "Passed" : "Not passed")</td>
                     </tr>
@@ -162,7 +180,7 @@
     else if (screen == Screen.Quiz && session is not null && shown is not null)
     {
         <div class="row between muted small">
-            <span>Question @(shownNumber) of @session.Questions.Count@(session.IsRedo ? " (redo)" : "")</span>
+            <span>Question @(shownNumber) of @session.Questions.Count@(session.IsRedo ? " (redo)" : "")@(session.Battery.Length > 0 ? $" ({session.Battery})" : "")</span>
             <span>@shown.Domain: @shown.Topic</span>
         </div>
         <div class="bar"><div style="width:@(100 * session.Answers.Count / session.Questions.Count)%"></div></div>
@@ -212,9 +230,9 @@
                     }
                 }
                 <p>@shown.Explanation</p>
-                @if (shown.Source == QuestionSource.Generated)
+                @if (shown.Source == QuestionSource.Generated || shown.WrittenBy.Length > 0)
                 {
-                    <p class="muted small">Written by @Ollama.Model. Small models can be wrong: check Microsoft Learn if this looks odd.</p>
+                    <p class="muted small">Written by @WriterName(shown). Small models can be wrong: check the notes if this looks odd.</p>
                 }
             </div>
             <button class="primary" @onclick="Next">@(session.Finished ? "See the result" : "Next question")</button>
@@ -228,7 +246,7 @@
             <p class="verdict">@Session.Rank(session.Percent)</p>
             <p>@session.Correct of @session.Questions.Count correct. @(session.Passed
                 ? "Passed."
-                : "90 % is needed, so this whole session comes back until you pass it.")</p>
+                : "90 % is needed to pass.")</p>
         </div>
         <table>
             <tr><th>Exam area</th><th>Correct</th></tr>
@@ -252,7 +270,7 @@
         <div class="row">
             @if (!session.Passed)
             {
-                <button class="primary" @onclick="StartAsync">Redo the session now</button>
+                <button class="primary" @onclick="StartAsync">Start a new session</button>
             }
             <button @onclick="Home">Back to start</button>
         </div>
@@ -269,6 +287,10 @@
     private SaveData data = new();
     private List<Pack> packs = [];
     private Pack? pack;
+    private int poolSize;
+    private List<(string Name, int Size)> batteries = [];
+    /// <summary>The battery the next session is drawn from, or empty for all questions.</summary>
+    private string battery = "";
     private PackProgress progress = new();
     private OllamaStatus? ollama;
     private string? message;
@@ -287,7 +309,8 @@
     private ElementReference feedback;
     private bool showFeedback;
 
-    private bool Ready => progress.Passes >= data.Settings.PassesNeeded;
+    private int Passes => progress.Passes(data.Settings.PassesInARow);
+    private bool Ready => Passes >= data.Settings.PassesNeeded;
 
     protected override async Task OnInitializedAsync()
     {
@@ -309,6 +332,9 @@
         }
         pack = packs.FirstOrDefault(p => p.Title == wanted) ?? packs.FirstOrDefault();
         if (pack is null) return;
+        batteries = pack.Batteries.Select(b => (b, QuestionBank.FromBattery(pack.Questions, b).Count)).ToList();
+        battery = "";
+        CountPool();
         progress = data.For(pack);
         // The app was closed on the last answer, before the result was shown.
         if (progress.Active is { Finished: true })
@@ -317,6 +343,9 @@
             Store.Save(data);
         }
     }
+
+    private void CountPool() =>
+        poolSize = QuestionBank.FromBattery(QuestionBank.Build(pack!, random), battery).Count;
 
     private async Task CheckOllamaAsync()
     {
@@ -333,21 +362,17 @@
         confirmReset = false;
         if (progress.Active is null)
         {
-            if (progress.PendingRedo is { } redo)
+            var from = battery;
+            var questions = await NewQuestionsAsync(from);
+            if (questions is null)
             {
-                progress.Active = Session.Create(redo, random, isRedo: true);
+                message = poolSize == 0
+                    ? "This research file has no questions of its own. Start Ollama so they can be written."
+                    : $"There are only {poolSize} questions here, and no new combination of {data.Settings.QuestionsPerSession} was found. Choose fewer questions per session, or load or make more questions.";
+                screen = Screen.Home;
+                return;
             }
-            else
-            {
-                var questions = await NewQuestionsAsync();
-                if (questions.Count == 0)
-                {
-                    message = "This research file has no questions of its own. Start Ollama so they can be written.";
-                    screen = Screen.Home;
-                    return;
-                }
-                progress.Active = Session.Create(questions, random);
-            }
+            progress.Start(questions, random, from);
             Store.Save(data);
         }
         session = progress.Active;
@@ -355,14 +380,15 @@
         ShowCurrent();
     }
 
-    private async Task<List<Question>> NewQuestionsAsync()
+    private async Task<List<Question>?> NewQuestionsAsync(string from)
     {
         var count = data.Settings.QuestionsPerSession;
-        var bank = QuestionBank.Build(pack!, random);
+        var bank = QuestionBank.FromBattery(QuestionBank.Build(pack!, random), from);
         var questions = new List<Question>();
 
-        await CheckOllamaAsync();
-        if (data.Settings.UseOllama && Ollama.Model.Length > 0)
+        // A battery holds only what is in the file, so the model is not asked.
+        if (from.Length == 0) await CheckOllamaAsync();
+        if (from.Length == 0 && data.Settings.UseOllama && Ollama.Model.Length > 0)
         {
             screen = Screen.Writing;
             written = 0;
@@ -387,10 +413,7 @@
             lock (ready) questions = [.. ready];
         }
 
-        var missing = count - questions.Count;
-        if (missing > 0)
-            questions.AddRange(Selection.Pick(pack!, bank, missing, progress, random));
-        return questions;
+        return Selection.Draw(pack!, bank, count, progress, random, questions);
     }
 
     private void ShowCurrent()
@@ -437,6 +460,10 @@
         screen = Screen.Result;
     }
 
+    private string WriterName(Question question) =>
+        question.WrittenBy.Length > 0 ? question.WrittenBy
+        : Ollama.Model.Length > 0 ? Ollama.Model : "a local model";
+
     private string OptionClass(Option option, int index) =>
         answer is null ? (chosen.Contains(index) ? "chosen" : "")
         : option.Correct ? "right"
@@ -478,6 +505,13 @@
         LoadPacks(data.Settings.Pack);
     }
 
+    private void SelectBattery(ChangeEventArgs e)
+    {
+        battery = (string)e.Value!;
+        message = null;
+        CountPool();
+    }
+
     private void Import()
     {
         var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Research files (*.md)|*.md" };
@@ -487,7 +521,9 @@
             var added = Library.Import(dialog.FileName);
             Change(s => s.Pack = added.Title);
             LoadPacks(added.Title);
-            message = $"Imported \"{added.Title}\": {QuestionBank.Build(added, random).Count} built-in questions.";
+            var found = added.Batteries.Count;
+            message = $"Imported \"{added.Title}\": {QuestionBank.Build(added, random).Count} built-in questions"
+                + (found == 0 ? "." : $", {found} {(found == 1 ? "battery" : "batteries")}.");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
         {

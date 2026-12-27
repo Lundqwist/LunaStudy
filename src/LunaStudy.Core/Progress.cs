@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace LunaStudy.Core;
 
@@ -14,7 +15,7 @@ public sealed class TopicStat
     public int Wrong { get; set; }
 }
 
-public sealed record SessionResult(DateTime When, double Percent, int Correct, int Total, bool Passed, bool IsRedo);
+public sealed record SessionResult(DateTime When, double Percent, int Correct, int Total, bool Passed, bool IsRedo, string Battery = "");
 
 public sealed class PackProgress
 {
@@ -23,16 +24,40 @@ public sealed class PackProgress
     public List<SessionResult> History { get; set; } = [];
     /// <summary>The session in progress, if any.</summary>
     public Session? Active { get; set; }
-    /// <summary>Questions of a failed session that must be redone before a new one.</summary>
+    /// <summary>The sets of questions of every session started, finished or not. None is used again.</summary>
+    public HashSet<string> UsedSets { get; set; } = [];
+    /// <summary>Only read from older files, where a failed session had to be redone.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<Question>? PendingRedo { get; set; }
 
-    /// <summary>Passed new sessions. Redone sessions are left out: they can be memorised.</summary>
-    [System.Text.Json.Serialization.JsonIgnore]
-    public int Passes => History.Count(r => r.Passed && !r.IsRedo);
+    /// <summary>Passed sessions: all of them, or only those since the latest failed one.
+    /// Redone sessions from older versions are neither passes nor fails: they can be memorised.</summary>
+    public int Passes(bool inARow)
+    {
+        var counted = History.Where(r => !r.IsRedo);
+        if (inARow) counted = counted.Reverse().TakeWhile(r => r.Passed);
+        return counted.Count(r => r.Passed);
+    }
 
     public double ErrorRate(string topic) =>
         // Unseen topics count as half wrong, so they come up before mastered ones.
         Topics.TryGetValue(topic, out var s) && s.Seen > 0 ? (double)s.Wrong / s.Seen : 0.5;
+
+    /// <summary>Starts a session and remembers its set of questions.</summary>
+    public void Start(IReadOnlyList<Question> questions, Random random, string battery = "")
+    {
+        UsedSets.Add(Selection.SetKey(questions));
+        Active = Session.Create(questions, random);
+        Active.Battery = battery;
+    }
+
+    /// <summary>Brings progress saved by an older version up to date.</summary>
+    internal void Upgrade()
+    {
+        if (PendingRedo is { Count: > 0 }) UsedSets.Add(Selection.SetKey(PendingRedo));
+        PendingRedo = null;
+        if (Active is not null) UsedSets.Add(Selection.SetKey(Active.Questions));
+    }
 
     public void Record(Question question, bool correct)
     {
@@ -45,8 +70,7 @@ public sealed class PackProgress
     public void Complete(DateTime when)
     {
         if (Active is not { Finished: true } s) return;
-        History.Add(new SessionResult(when, s.Percent, s.Correct, s.Questions.Count, s.Passed, s.IsRedo));
-        PendingRedo = s.Passed ? null : s.Questions;
+        History.Add(new SessionResult(when, s.Percent, s.Correct, s.Questions.Count, s.Passed, s.IsRedo, s.Battery));
         Active = null;
     }
 }
@@ -55,6 +79,8 @@ public sealed class Settings
 {
     public int QuestionsPerSession { get; set; } = 30;
     public int PassesNeeded { get; set; } = 3;
+    /// <summary>Whether a failed session sets the count of passed ones back to zero.</summary>
+    public bool PassesInARow { get; set; }
     public bool UseOllama { get; set; } = true;
     public string Model { get; set; } = "";
     public string Pack { get; set; } = "";
@@ -83,7 +109,9 @@ public sealed class ProgressStore(string path)
         if (!File.Exists(path)) return new SaveData();
         try
         {
-            return JsonSerializer.Deserialize<SaveData>(File.ReadAllText(path), Json) ?? new SaveData();
+            var data = JsonSerializer.Deserialize<SaveData>(File.ReadAllText(path), Json) ?? new SaveData();
+            foreach (var progress in data.Packs.Values) progress.Upgrade();
+            return data;
         }
         catch (JsonException)
         {

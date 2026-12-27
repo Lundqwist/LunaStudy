@@ -79,7 +79,7 @@ public static class SillyAnswers
         {
             Options =
             [
-                // A redone session already has one: swap it rather than stacking them.
+                // A question that was asked before may have one: swap it rather than stacking them.
                 .. q.Options.Where(o => !o.Silly),
                 new Option(deck[i % deck.Count], false, Why) { Silly = true },
             ],
