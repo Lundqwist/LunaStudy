@@ -469,7 +469,11 @@
             {
                 message = $"Ollama could not write the questions, so the built-in ones are used. {e.Message}";
             }
-            writing = null;
+            finally
+            {
+                // Before the source is disposed, so that the back button never cancels a disposed one.
+                writing = null;
+            }
             lock (ready) questions = [.. ready];
         }
 
