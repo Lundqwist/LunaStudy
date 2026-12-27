@@ -1,6 +1,6 @@
 # Research file format
 
-LunaStudy studies from Markdown files. Import one with **Import research (.md)**. A file with the same
+LunaStudy studies from Markdown files. Import one with **Import research (.md, .zip)**. A file with the same
 title as an existing one replaces it. [`research/AZ-900.md`](../research/AZ-900.md) is a full example.
 Research with images is one zip file, see [Images](#images).
 
