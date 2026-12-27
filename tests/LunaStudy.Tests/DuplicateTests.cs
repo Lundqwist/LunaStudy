@@ -22,14 +22,17 @@ public class DuplicateTests
         return result;
     }
 
+    // Not digits, since a word with a number in it is a rule of its own.
+    private static string Letters(int n) => $"{(char)('a' + n / 26)}{(char)('a' + n % 26)}";
+
     /// <summary>Two questions of which <paramref name="shared"/> words are in both, out of
     /// <paramref name="all"/> different words.</summary>
     private static (string, string) Sharing(int shared, int all)
     {
-        var both = Enumerable.Range(0, shared).Select(n => $"both{n}").ToList();
+        var both = Enumerable.Range(0, shared).Select(n => "both" + Letters(n)).ToList();
         var half = (all - shared) / 2;
-        var first = Enumerable.Range(0, half).Select(n => $"first{n}");
-        var second = Enumerable.Range(0, all - shared - half).Select(n => $"second{n}");
+        var first = Enumerable.Range(0, half).Select(n => "first" + Letters(n));
+        var second = Enumerable.Range(0, all - shared - half).Select(n => "second" + Letters(n));
         return (string.Join(' ', both.Concat(first)), string.Join(' ', both.Concat(second)));
     }
 
@@ -73,6 +76,20 @@ public class DuplicateTests
     [InlineData("Which port does HTTP use?", "Does HTTP use which port?")]
     public void Different_answers_keep_differently_worded_questions_apart(string first, string second) =>
         Assert.False(Same(Q(first, "One"), Q(second, "Two")));
+
+    [Theory]
+    [InlineData("How many copies of your data does LRS keep?", "How many copies of your data does ZRS keep?", "3")]
+    [InlineData("What is the SLA for two VMs in one availability set?", "What is the SLA for one VM in an availability set?", "99.95%")]
+    [InlineData("Which port does HTTPS use by default?", "Which port does HTTPS not use by default?", "443")]
+    [InlineData("Which port isn't open by default?", "Which port is open by default?", "443")]
+    [InlineData("Is A larger than B?", "Is B larger than A?", "Yes")]
+    [InlineData("Can a resource group hold other resource groups?", "Can a management group hold other management groups?", "No")]
+    public void The_same_answer_does_not_join_questions_about_different_things(string first, string second, string answer) =>
+        Assert.False(Same(Q(first, answer), Q(second, answer)));
+
+    [Fact]
+    public void A_name_on_one_side_only_is_still_a_duplicate() =>
+        Assert.True(Same(Q("In Azure, what does a region pair protect against?"), Q("What does a region pair protect against?")));
 
     [Theory]
     [InlineData("What is C#?", "What is C?")]
