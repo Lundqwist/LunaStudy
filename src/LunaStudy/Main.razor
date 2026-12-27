@@ -96,6 +96,18 @@
                         }
                     </select>
                 </label>
+                @if (batteries.Count > 0)
+                {
+                    <label class="field">Test on
+                        <select value="@battery" @onchange="SelectBattery">
+                            <option value="">All questions</option>
+                            @foreach (var (name, size) in batteries)
+                            {
+                                <option value="@name">@name (@size questions)</option>
+                            }
+                        </select>
+                    </label>
+                }
                 <label class="field">Questions per session
                     <select value="@data.Settings.QuestionsPerSession" @onchange="@(e => Change(s => s.QuestionsPerSession = Number(e)))">
                         @foreach (var n in new[] { 10, 20, 30, 40, 50 })
@@ -141,7 +153,7 @@
                 @foreach (var r in progress.History.AsEnumerable().Reverse().Take(10))
                 {
                     <tr>
-                        <td>@r.When.ToString("yyyy-MM-dd HH:mm")@(r.IsRedo ? " (redo)" : "")</td>
+                        <td>@r.When.ToString("yyyy-MM-dd HH:mm")@(r.IsRedo ? " (redo)" : "")@(r.Battery.Length > 0 ? $" ({r.Battery})" : "")</td>
                         <td>@r.Correct / @r.Total (@Math.Floor(r.Percent) %)</td>
                         <td>@(r.Passed ? "Passed" : "Not passed")</td>
                     </tr>
@@ -162,7 +174,7 @@
     else if (screen == Screen.Quiz && session is not null && shown is not null)
     {
         <div class="row between muted small">
-            <span>Question @(shownNumber) of @session.Questions.Count@(session.IsRedo ? " (redo)" : "")</span>
+            <span>Question @(shownNumber) of @session.Questions.Count@(session.IsRedo ? " (redo)" : "")@(session.Battery.Length > 0 ? $" ({session.Battery})" : "")</span>
             <span>@shown.Domain: @shown.Topic</span>
         </div>
         <div class="bar"><div style="width:@(100 * session.Answers.Count / session.Questions.Count)%"></div></div>
@@ -212,9 +224,9 @@
                     }
                 }
                 <p>@shown.Explanation</p>
-                @if (shown.Source == QuestionSource.Generated)
+                @if (shown.Source == QuestionSource.Generated || shown.WrittenBy.Length > 0)
                 {
-                    <p class="muted small">Written by @Ollama.Model. Small models can be wrong: check Microsoft Learn if this looks odd.</p>
+                    <p class="muted small">Written by @WriterName(shown). Small models can be wrong: check the notes if this looks odd.</p>
                 }
             </div>
             <button class="primary" @onclick="Next">@(session.Finished ? "See the result" : "Next question")</button>
@@ -270,6 +282,9 @@
     private List<Pack> packs = [];
     private Pack? pack;
     private int poolSize;
+    private List<(string Name, int Size)> batteries = [];
+    /// <summary>The battery the next session is drawn from, or empty for all questions.</summary>
+    private string battery = "";
     private PackProgress progress = new();
     private OllamaStatus? ollama;
     private string? message;
@@ -310,7 +325,9 @@
         }
         pack = packs.FirstOrDefault(p => p.Title == wanted) ?? packs.FirstOrDefault();
         if (pack is null) return;
-        poolSize = QuestionBank.Build(pack, random).DistinctBy(q => q.Id).Count();
+        batteries = pack.Batteries.Select(b => (b, QuestionBank.FromBattery(pack.Questions, b).Count)).ToList();
+        battery = "";
+        CountPool();
         progress = data.For(pack);
         // The app was closed on the last answer, before the result was shown.
         if (progress.Active is { Finished: true })
@@ -319,6 +336,9 @@
             Store.Save(data);
         }
     }
+
+    private void CountPool() =>
+        poolSize = QuestionBank.FromBattery(QuestionBank.Build(pack!, random), battery).Count;
 
     private async Task CheckOllamaAsync()
     {
@@ -335,7 +355,8 @@
         confirmReset = false;
         if (progress.Active is null)
         {
-            var questions = await NewQuestionsAsync();
+            var from = battery;
+            var questions = await NewQuestionsAsync(from);
             if (questions is null)
             {
                 message = poolSize == 0
@@ -344,7 +365,7 @@
                 screen = Screen.Home;
                 return;
             }
-            progress.Start(questions, random);
+            progress.Start(questions, random, from);
             Store.Save(data);
         }
         session = progress.Active;
@@ -352,14 +373,15 @@
         ShowCurrent();
     }
 
-    private async Task<List<Question>?> NewQuestionsAsync()
+    private async Task<List<Question>?> NewQuestionsAsync(string from)
     {
         var count = data.Settings.QuestionsPerSession;
-        var bank = QuestionBank.Build(pack!, random);
+        var bank = QuestionBank.FromBattery(QuestionBank.Build(pack!, random), from);
         var questions = new List<Question>();
 
-        await CheckOllamaAsync();
-        if (data.Settings.UseOllama && Ollama.Model.Length > 0)
+        // A battery holds only what is in the file, so the model is not asked.
+        if (from.Length == 0) await CheckOllamaAsync();
+        if (from.Length == 0 && data.Settings.UseOllama && Ollama.Model.Length > 0)
         {
             screen = Screen.Writing;
             written = 0;
@@ -431,6 +453,10 @@
         screen = Screen.Result;
     }
 
+    private string WriterName(Question question) =>
+        question.WrittenBy.Length > 0 ? question.WrittenBy
+        : Ollama.Model.Length > 0 ? Ollama.Model : "a local model";
+
     private string OptionClass(Option option, int index) =>
         answer is null ? (chosen.Contains(index) ? "chosen" : "")
         : option.Correct ? "right"
@@ -472,6 +498,13 @@
         LoadPacks(data.Settings.Pack);
     }
 
+    private void SelectBattery(ChangeEventArgs e)
+    {
+        battery = (string)e.Value!;
+        message = null;
+        CountPool();
+    }
+
     private void Import()
     {
         var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Research files (*.md)|*.md" };
@@ -481,7 +514,9 @@
             var added = Library.Import(dialog.FileName);
             Change(s => s.Pack = added.Title);
             LoadPacks(added.Title);
-            message = $"Imported \"{added.Title}\": {QuestionBank.Build(added, random).Count} built-in questions.";
+            var found = added.Batteries.Count;
+            message = $"Imported \"{added.Title}\": {QuestionBank.Build(added, random).Count} built-in questions"
+                + (found == 0 ? "." : $", {found} {(found == 1 ? "battery" : "batteries")}.");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
         {

@@ -15,7 +15,7 @@ public sealed class TopicStat
     public int Wrong { get; set; }
 }
 
-public sealed record SessionResult(DateTime When, double Percent, int Correct, int Total, bool Passed, bool IsRedo);
+public sealed record SessionResult(DateTime When, double Percent, int Correct, int Total, bool Passed, bool IsRedo, string Battery = "");
 
 public sealed class PackProgress
 {
@@ -39,10 +39,11 @@ public sealed class PackProgress
         Topics.TryGetValue(topic, out var s) && s.Seen > 0 ? (double)s.Wrong / s.Seen : 0.5;
 
     /// <summary>Starts a session and remembers its set of questions.</summary>
-    public void Start(IReadOnlyList<Question> questions, Random random)
+    public void Start(IReadOnlyList<Question> questions, Random random, string battery = "")
     {
         UsedSets.Add(Selection.SetKey(questions));
         Active = Session.Create(questions, random);
+        Active.Battery = battery;
     }
 
     /// <summary>Brings progress saved by an older version up to date.</summary>
@@ -64,7 +65,7 @@ public sealed class PackProgress
     public void Complete(DateTime when)
     {
         if (Active is not { Finished: true } s) return;
-        History.Add(new SessionResult(when, s.Percent, s.Correct, s.Questions.Count, s.Passed, s.IsRedo));
+        History.Add(new SessionResult(when, s.Percent, s.Correct, s.Questions.Count, s.Passed, s.IsRedo, s.Battery));
         Active = null;
     }
 }

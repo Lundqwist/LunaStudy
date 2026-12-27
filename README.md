@@ -6,6 +6,8 @@ A small Windows study program for certification exams, starting with Microsoft A
 
 - Random questions in sessions of 10 to 50, spread over the exam areas by their weight.
 - Every session is a new draw: no session has the same set of questions as an earlier one.
+- A research file can divide its questions into batteries. "Test on" draws from one battery or from all
+  questions. A battery uses only the questions in the file.
 - A wrong answer is explained at once: why your choice is wrong and what the right answer is.
 - Every question has one extra answer that is ridiculously made up.
 - Every session gets a score and a rank. 90 % is needed to pass.

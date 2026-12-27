@@ -17,6 +17,8 @@ public sealed class Session
     public List<Answer> Answers { get; set; } = [];
     /// <summary>A repeat of a failed session, started by an older version. It does not count as a pass.</summary>
     public bool IsRedo { get; set; }
+    /// <summary>The battery the questions were drawn from, or empty for all questions.</summary>
+    public string Battery { get; set; } = "";
 
     [JsonIgnore]
     public bool Finished => Answers.Count >= Questions.Count;
