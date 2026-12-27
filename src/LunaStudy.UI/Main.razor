@@ -459,7 +459,7 @@
             var report = new Progress<int>(n => { written = n; StateHasChanged(); });
             try
             {
-                var generator = new QuestionGenerator(Ollama);
+                var generator = new QuestionGenerator(Ollama, Ollama.Model);
                 await Task.Run(() => generator.GenerateAsync(pack!, count, progress, random, report, source.Token, ready), source.Token);
                 if (ready.Count < count)
                     message = $"The model managed {ready.Count} good {(ready.Count == 1 ? "question" : "questions")}; built-in ones fill the rest.";
