@@ -1,15 +1,15 @@
-@using System.Diagnostics
 @using System.IO
 @using System.Net.Http
 @implements IDisposable
 @inject ProgressStore Store
 @inject PackLibrary Library
 @inject OllamaClient Ollama
+@inject IDevice Device
 
 <header class="site-header">
     <div class="site-header-inner">
         <div class="brand">Luna<span>Study</span></div>
-        <img class="emblem" src="logo.webp" alt="" />
+        <img class="emblem" src="_content/LunaStudy.UI/logo.webp" alt="" />
         <a class="coffee" href="https://buymeacoffee.com/lundqwist" target="_blank" rel="noopener">☕ Buy me a coffee</a>
     </div>
 </header>
@@ -23,7 +23,7 @@
     @if (pack is null)
     {
         <p>No research files were found. Import one to start.</p>
-        <button @onclick="Import">Import research (.md, .zip)</button>
+        <button @onclick="ImportAsync">Import research (.md, .zip)</button>
     }
     else if (screen == Screen.Home)
     {
@@ -142,7 +142,7 @@
                 }
             </div>
             <div class="row">
-                <button class="quiet" @onclick="Import">Import research (.md, .zip)</button>
+                <button class="quiet" @onclick="ImportAsync">Import research (.md, .zip)</button>
                 <button class="quiet" @onclick="ResetProgress">@(confirmReset ? "Click again to erase all progress" : "Reset progress")</button>
             </div>
             @foreach (var warning in pack.Warnings)
@@ -514,13 +514,12 @@
         CountPool();
     }
 
-    private void Import()
+    private async Task ImportAsync()
     {
-        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Research files (*.md;*.zip)|*.md;*.zip" };
-        if (dialog.ShowDialog() != true) return;
         try
         {
-            var added = Library.Import(dialog.FileName);
+            if (await Device.PickResearchAsync() is not { } file) return;
+            var added = Library.Import(file.Name, file.Data);
             Change(s => s.Pack = added.Title);
             LoadPacks(added.Title);
             var found = added.Batteries.Count;
@@ -550,7 +549,7 @@
         Store.Save(data);
     }
 
-    private static void Open(string url) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+    private Task Open(string url) => Device.OpenLinkAsync(url);
 
     public void Dispose() => writing?.Cancel();
 }

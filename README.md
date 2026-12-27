@@ -47,4 +47,4 @@ with Microsoft.
 ## License
 
 Copyright (c) 2026 Bjarne Lundqwist. All rights reserved, including the logo.
-The Raleway font is under the SIL Open Font License ([OFL.txt](src/LunaStudy/wwwroot/fonts/OFL.txt)).
+The Raleway font is under the SIL Open Font License ([OFL.txt](src/LunaStudy.UI/wwwroot/fonts/OFL.txt)).
