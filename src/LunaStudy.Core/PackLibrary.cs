@@ -19,15 +19,18 @@ public sealed class PackLibrary(string builtInFolder, string importFolder)
         return [.. packs.Values.OrderBy(p => p.Title, StringComparer.OrdinalIgnoreCase)];
     }
 
-    public Pack Import(string file)
+    public Pack Import(string file) => Import(File.ReadAllText(file), Path.GetFileNameWithoutExtension(file));
+
+    /// <summary>Imports the text of a research file, for places that give a stream and no path.</summary>
+    public Pack Import(string text, string fallbackTitle)
     {
-        var pack = Read(file);
+        var pack = ResearchParser.Parse(text, fallbackTitle);
         if (!pack.Questions.Any() && !pack.Topics.Any(t => t.Notes.Length > 0))
             throw new InvalidDataException(
                 "No research found in the file. It needs \"## Domain\" and \"### Topic\" headings, see docs/FORMAT.md.");
         Directory.CreateDirectory(importFolder);
         var name = string.Concat(pack.Title.Split(Path.GetInvalidFileNameChars())).Trim();
-        File.Copy(file, Path.Combine(importFolder, name + ".md"), overwrite: true);
+        File.WriteAllText(Path.Combine(importFolder, name + ".md"), text);
         return pack;
     }
 
