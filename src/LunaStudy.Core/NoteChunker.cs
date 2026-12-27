@@ -4,7 +4,9 @@ namespace LunaStudy.Core;
 public static class NoteChunker
 {
     /// <summary>Parts of at most <paramref name="max"/> characters, which joined give back the notes. Each part ends
-    /// at a blank line if possible, else a line break, the end of a sentence, a space, or else at the limit.</summary>
+    /// at a blank line if possible, else a line break, the end of a sentence, a space, or else at the limit. A break
+    /// that leaves a part under a quarter of the limit is only taken if no later one is found, so that a heading does
+    /// not become a part of its own.</summary>
     public static List<string> Split(string notes, int max)
     {
         // Two, so that a surrogate pair always fits.
@@ -26,20 +28,29 @@ public static class NoteChunker
     {
         var max = text.Length - 1;
         var part = text[..max];
+        var enough = max / 4;
 
-        for (var i = max - 1; i > 0; i--)
+        var blank = 0;
+        for (var i = max - 1; i > 0 && blank == 0; i--)
             if (part[i] == '\n' && (part[i - 1] == '\n' || (i > 1 && part[i - 1] == '\r' && part[i - 2] == '\n')))
-                return i + 1;
+                blank = i + 1;
+        if (blank > 0 && blank >= enough) return blank;
 
-        var line = part.LastIndexOf('\n');
-        if (line >= 0) return line + 1;
+        var line = part.LastIndexOf('\n') + 1;
+        if (line > 0 && line >= enough) return line;
 
-        for (var i = max - 1; i > 0; i--)
+        var sentence = 0;
+        for (var i = max - 1; i > 0 && sentence == 0; i--)
             if (char.IsWhiteSpace(part[i]) && part[i - 1] is '.' or '!' or '?')
-                return i + 1;
+                sentence = i + 1;
+        if (sentence > 0 && sentence >= enough) return sentence;
 
-        var space = part.LastIndexOf(' ');
-        if (space >= 0) return space + 1;
+        var space = part.LastIndexOf(' ') + 1;
+        if (space > 0 && space >= enough) return space;
+
+        // All breaks are early: the latest of them.
+        var latest = Math.Max(Math.Max(blank, line), Math.Max(sentence, space));
+        if (latest > 0) return latest;
 
         // Not between the two halves of a character or of a line break.
         return char.IsHighSurrogate(text[max - 1]) || (text[max - 1] == '\r' && text[max] == '\n') ? max - 1 : max;
