@@ -602,4 +602,54 @@ public sealed class OllamaTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writing.WaitAsync(Promptly));
         Assert.Equal(expected, ready.Count);
     }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData((HttpStatusCode)599)]
+    public async Task An_error_status_sets_the_status_code(HttpStatusCode code)
+    {
+        var failure = await Assert.ThrowsAsync<HttpRequestException>(() => Complete(Answering("no", code)));
+
+        Assert.Equal(code, failure.StatusCode);
+        Assert.Equal($"Ollama answered {(int)code}: no", failure.Message);
+    }
+
+    [Theory]
+    [InlineData("refused")]
+    [InlineData("web")]
+    [InlineData("io")]
+    [InlineData("disposed")]
+    [InlineData("other")]
+    public async Task A_connection_failure_has_no_status_code(string kind)
+    {
+        var client = Client((_, _) => Task.FromException<HttpResponseMessage>(
+            kind == "refused" ? new HttpRequestException("refused") : Foreign(kind)));
+
+        var failure = await Assert.ThrowsAsync<HttpRequestException>(() => Complete(client));
+
+        Assert.Null(failure.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    public async Task A_reply_that_breaks_midway_has_no_status_code(HttpStatusCode code)
+    {
+        var body = new BadStream("""{"message":""", new IOException("unexpected end of stream"));
+        var client = Client((_, _) => Task.FromResult(Reply(new StreamContent(body), code)));
+
+        var failure = await Assert.ThrowsAsync<HttpRequestException>(() => Complete(client).WaitAsync(Promptly));
+
+        Assert.Null(failure.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_model_without_a_name_is_no_model()
+    {
+        var status = await Answering("""{"models":[{}]}""").GetStatusAsync();
+
+        Assert.Empty(status.Models);
+    }
 }
