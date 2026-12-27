@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:ui="clr-namespace:LunaStudy.UI;assembly=LunaStudy.UI"
+             x:Class="LunaStudy.Droid.MainPage"
+             BackgroundColor="#081428"
+             SafeAreaEdges="All">
+    <Grid>
+        <BlazorWebView HostPage="wwwroot/index.html" BackgroundColor="#081428">
+            <BlazorWebView.RootComponents>
+                <RootComponent Selector="#root" ComponentType="{x:Type ui:Main}" />
+            </BlazorWebView.RootComponents>
+        </BlazorWebView>
+
+        <!-- At start: the Lundqwist emblem, as on Windows. Its own background is a lighter blue than the app's, so
+             the edges outside the motif fade into the navy around it. -->
+        <Grid x:Name="Intro" BackgroundColor="#081428">
+            <Grid x:Name="Emblem" HorizontalOptions="Center" VerticalOptions="Center"
+                  ColumnDefinitions="8*,84*,8*" RowDefinitions="9*,73*,18*">
+                <Image Source="lundqwist_emblem.png" Aspect="AspectFit" Grid.RowSpan="3" Grid.ColumnSpan="3"
+                       SemanticProperties.Description="Lundqwist" />
+                <BoxView Grid.RowSpan="3">
+                    <BoxView.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#FF081428" Offset="0" />
+                            <GradientStop Color="#00081428" Offset="1" />
+                        </LinearGradientBrush>
+                    </BoxView.Background>
+                </BoxView>
+                <BoxView Grid.RowSpan="3" Grid.Column="2">
+                    <BoxView.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#00081428" Offset="0" />
+                            <GradientStop Color="#FF081428" Offset="1" />
+                        </LinearGradientBrush>
+                    </BoxView.Background>
+                </BoxView>
+                <BoxView Grid.ColumnSpan="3">
+                    <BoxView.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#FF081428" Offset="0" />
+                            <GradientStop Color="#00081428" Offset="1" />
+                        </LinearGradientBrush>
+                    </BoxView.Background>
+                </BoxView>
+                <BoxView Grid.ColumnSpan="3" Grid.Row="2">
+                    <BoxView.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#00081428" Offset="0" />
+                            <GradientStop Color="#FF081428" Offset="1" />
+                        </LinearGradientBrush>
+                    </BoxView.Background>
+                </BoxView>
+            </Grid>
+        </Grid>
+    </Grid>
+</ContentPage>

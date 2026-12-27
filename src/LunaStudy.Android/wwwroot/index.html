@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Nothing is loaded from the internet. Images come from the app or as data: addresses, and the
+       progress bars need inline styles. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'" />
+  <title>LunaStudy</title>
+  <base href="/" />
+  <link rel="stylesheet" href="_content/LunaStudy.UI/app.css" />
+</head>
+<body>
+  <div id="root"></div>
+  <div id="blazor-error-ui">Something went wrong. Close LunaStudy and open it again; your progress is saved after every answer.</div>
+  <!-- The app starts Blazor itself once its channel to the page is ready. -->
+  <script src="_framework/blazor.webview.js" autostart="false"></script>
+  <script src="_content/LunaStudy.UI/viewer.js"></script>
+</body>
+</html>

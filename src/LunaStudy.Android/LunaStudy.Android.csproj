@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <!-- Not in LunaStudy.slnx, so that building and testing the solution needs no Android tools.
+       Build it with scripts/build-android.ps1. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-android36.1</TargetFramework>
+    <SupportedOSPlatformVersion>29</SupportedOSPlatformVersion>
+    <!-- Not "LunaStudy.Android", which would hide Android's own namespace. -->
+    <RootNamespace>LunaStudy.Droid</RootNamespace>
+    <UseMaui>true</UseMaui>
+    <SingleProject>true</SingleProject>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <MauiXamlInflator>SourceGen</MauiXamlInflator>
+
+    <ApplicationTitle>LunaStudy</ApplicationTitle>
+    <ApplicationId>se.lundqwist.lunastudy</ApplicationId>
+    <Version>1.0.0</Version>
+    <ApplicationDisplayVersion>$(Version)</ApplicationDisplayVersion>
+    <ApplicationVersion>1</ApplicationVersion>
+    <Authors>Bjarne Lundqwist</Authors>
+
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <!-- A Release build is trimmed. Progress and the replies from Ollama are read with reflection, so only
+         libraries made for trimming are trimmed, and reflection stays on for JSON. -->
+    <TrimMode>partial</TrimMode>
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <MauiIcon Include="Resources\AppIcon\appicon.svg" ForegroundFile="Resources\AppIcon\appiconfg.png" />
+    <!-- 216 gives the 432 px canvas at its own size on a screen of density 2. -->
+    <MauiSplashScreen Include="Resources\Splash\splash.png" Color="#081428" BaseSize="216,216" />
+    <!-- The Lundqwist emblem shown at start: kept at its own size. -->
+    <MauiImage Include="Resources\Images\lundqwist_emblem.png" Resize="false" />
+    <MauiAsset Include="..\..\research\*.md" LogicalName="research/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Maui" Version="$(MauiVersion)" />
+    <ProjectReference Include="..\LunaStudy.Core\LunaStudy.Core.csproj" />
+    <ProjectReference Include="..\LunaStudy.UI\LunaStudy.UI.csproj" />
+  </ItemGroup>
+
+</Project>
