@@ -22,7 +22,7 @@ public static partial class ResearchParser
     private static partial Regex EscapedHash();
 
     /// <summary>A line that is only an image. A "]" in the description has a backslash before it.</summary>
-    [GeneratedRegex(@"^\s*!\[(?<alt>(?:\\.|[^\\])*?)\]\(\s*(?<path><[^>]*>|.+?)(\s+""[^""]*"")?\s*\)$")]
+    [GeneratedRegex(@"^\s*!\[(?<alt>(?:\\.|[^\\])*?)\]\(\s*(?<path><[^>]*>|.*?)(\s+""[^""]*"")?\s*\)$")]
     private static partial Regex ImageLine();
 
     [GeneratedRegex(@"\\([\[\]\\])")]
