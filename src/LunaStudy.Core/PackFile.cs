@@ -45,6 +45,16 @@ public static partial class PackFile
         return (".zip", file.ToArray());
     }
 
+    /// <summary>A suggested file name made safe to save under, with its ending kept. Never empty.</summary>
+    public static string SafeFileName(string suggestedName)
+    {
+        // Not with Path, which would read a "/" in a title as a folder.
+        var dot = suggestedName.LastIndexOf('.');
+        return dot >= 0 && suggestedName[(dot + 1)..] is { Length: > 0 } ending && ending.All(char.IsAsciiLetterOrDigit)
+            ? FileName(suggestedName[..dot]) + "." + ending
+            : FileName(suggestedName);
+    }
+
     /// <summary>A title as a file name that Windows allows: no forbidden or reserved names, and short enough to
     /// leave room for the folders under it.</summary>
     internal static string FileName(string title)
