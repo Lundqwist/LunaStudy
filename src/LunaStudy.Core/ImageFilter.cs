@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Xml;
+using System.Xml.Linq;
 
 namespace LunaStudy.Core;
 
@@ -15,6 +16,8 @@ public static partial class ImageFilter
     /// <summary>Without a description or caption, a small image is taken for decoration.</summary>
     private const int MinSideUndescribed = 200;
     private const int MaxDescription = 300;
+    /// <summary>A view box says no size in pixels, but one this small is a sign's.</summary>
+    private const int MaxSignBox = 64;
     public const string NoDescription = "Image";
 
     /// <summary>The words of a class, id or file name, also where a capital letter starts one.</summary>
@@ -60,6 +63,9 @@ public static partial class ImageFilter
         var size = Size(data);
         // A photo or drawing that gives no size cannot be shown. An SVG need not give one.
         if (size is null && ending != ".svg") return null;
+        if (size is null && described.Length == 0 && !captioned && ViewBox(data) is var (wide, high)
+            && Math.Max(wide, high) <= MaxSignBox && !HasText(data))
+            return null;
         if (size is var (width, height))
         {
             var least = Math.Min(width, height);
@@ -68,6 +74,19 @@ public static partial class ImageFilter
         return new SourceImage($"images/{PackFile.Hash(data).ToLowerInvariant()}{ending}", data,
             described.Length > 0 ? described : NoDescription, origin);
     }
+
+    /// <summary>Whether an image that is not taken could not be used, unlike one that is left out for being small.
+    /// </summary>
+    internal static bool Unusable(byte[] data)
+    {
+        if (data.Length > PackFile.MaxImageBytes || Ending(data) is not { } ending) return true;
+        var size = Size(data);
+        if (ending != ".svg") return size is null;
+        return SvgCleaner.Clean(data) is null && !(size is var (width, height) && Math.Min(width, height) < MinSide);
+    }
+
+    private static bool HasText(byte[] cleaned) => XDocument.Load(new MemoryStream(cleaned)).Descendants()
+        .Any(e => e.Name.LocalName == "text" && !string.IsNullOrWhiteSpace(e.Value));
 
     /// <summary>The whole description on one line, if it is too long to be kept with the image, or null. It then
     /// goes into the text by the image.</summary>
@@ -139,31 +158,37 @@ public static partial class ImageFilter
         return null;
     }
 
-    /// <summary>The width and height of the root element, or else of its view box.</summary>
-    private static (int, int)? SvgSize(byte[] data)
+    private static (int, int)? SvgSize(byte[] data) => OfRoot(data, root =>
+        Pixels(root.GetAttribute("width")) is { } width && Pixels(root.GetAttribute("height")) is { } height
+            ? (width, height)
+            : default((int, int)?));
+
+    private static (int, int)? ViewBox(byte[] data) => OfRoot(data, root =>
+        root.GetAttribute("viewBox")?.Split([' ', ',', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            is [_, _, var w, var h] && Pixels(w) is { } wide && Pixels(h) is { } high
+            ? (wide, high)
+            : default((int, int)?));
+
+    private static (int, int)? OfRoot(byte[] data, Func<XmlReader, (int, int)?> read)
     {
         try
         {
             using var reader = SvgCleaner.Open(data);
-            if (reader.MoveToContent() != XmlNodeType.Element) return null;
-            if (Pixels(reader.GetAttribute("width")) is { } width && Pixels(reader.GetAttribute("height")) is { } height)
-                return (width, height);
-            var box = reader.GetAttribute("viewBox")?.Split([' ', ',', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-            return box is [_, _, var w, var h] && Pixels(w) is { } wide && Pixels(h) is { } high ? (wide, high) : null;
+            return reader.MoveToContent() == XmlNodeType.Element ? read(reader) : null;
         }
         catch (XmlException)
         {
             return null;
         }
+    }
 
-        static int? Pixels(string? text)
+    private static int? Pixels(string? text)
+    {
+        if (text is null || Length().Match(text) is not { Success: true } length) return null;
+        var each = length.Groups["unit"].Value switch
         {
-            if (text is null || Length().Match(text) is not { Success: true } length) return null;
-            var each = length.Groups["unit"].Value switch
-            {
-                "pt" => 4.0 / 3, "pc" => 16, "mm" => 96 / 25.4, "cm" => 96 / 2.54, "in" => 96, _ => 1,
-            };
-            return (int)Math.Min(double.Parse(length.Groups["number"].Value, CultureInfo.InvariantCulture) * each, int.MaxValue);
-        }
+            "pt" => 4.0 / 3, "pc" => 16, "mm" => 96 / 25.4, "cm" => 96 / 2.54, "in" => 96, _ => 1,
+        };
+        return (int)Math.Min(double.Parse(length.Groups["number"].Value, CultureInfo.InvariantCulture) * each, int.MaxValue);
     }
 }

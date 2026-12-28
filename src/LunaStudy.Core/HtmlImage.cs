@@ -135,11 +135,13 @@ internal sealed class KeptImages
 
     public IReadOnlyList<SourceImage> All => all;
 
-    public void Add(HtmlImage found, byte[] data, string origin)
+    /// <returns>Whether the image is one that is kept.</returns>
+    public bool Add(HtmlImage found, byte[] data, string origin)
     {
-        if (ImageFilter.Take(data, found.Description, origin, found.Captioned) is not { } image) return;
+        if (ImageFilter.Take(data, found.Description, origin, found.Captioned) is not { } image) return false;
         if (files.TryAdd(image.File, image)) all.Add(image);
         elements[found.Element] = image with { Origin = files[image.File].Origin };
+        return true;
     }
 
     public SourceImage? Of(IElement element) => elements.GetValueOrDefault(element);
