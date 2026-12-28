@@ -117,7 +117,8 @@ input:disabled, textarea:disabled { opacity: 0.45; }
   list-style: none; padding: 0; margin: 0 0 1rem;
 }
 .source-images li { display: flex; flex-direction: column; gap: 0.35rem; min-width: 0; overflow-wrap: anywhere; }
-.source-images .image-button img { max-height: 10rem; min-width: 44px; min-height: 44px; }
+/* A size of its own, so that an image not yet loaded takes its place. */
+.source-images .image-button img { width: 100%; height: 10rem; }
 .source-images li > button.quiet { margin-top: auto; align-self: flex-start; }
 .parts { list-style: none; padding: 0; margin: 0; }
 .parts li { border-top: 1px solid var(--navy-light); }
