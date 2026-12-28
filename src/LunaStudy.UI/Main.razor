@@ -310,7 +310,7 @@
                     <h3>What went wrong</h3>
                     @foreach (var i in answer.Chosen.Where(i => !shown.Options[i].Correct))
                     {
-                        <p>You chose <strong>@shown.Options[i].Text</strong>. @shown.Options[i].Why</p>
+                        <p>You chose <strong>@shown.Options[i].Text</strong>@(shown.Options[i].Text[^1] is '.' or '!' or '?' ? "" : ".") @shown.Options[i].Why</p>
                     }
                     @if (answer.Chosen.All(i => shown.Options[i].Correct))
                     {
