@@ -83,11 +83,17 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
         drawing, screenshot or photo. The learner sees the image beside the question, but never the notes.
         First write in "shows" what can be read in the image: its title, its parts, the labels and printed values,
         and how the parts are connected or compare.
+        Then say in "facts" whether there is something to learn from it: data, a structure, steps, labels or settings.
+        It is false for a view, a scene or a mood photo, decoration and a logo, and then give no question.
         Every question must be impossible to answer without looking at the image: ask which is highest or lowest,
         what comes before or after something, what is connected to what, what a cell or label says, how two things
-        compare, or how something changes. Never ask what the notes or common knowledge already answer.
+        compare, or how something changes. Never ask what the notes or common knowledge already answer: ask about
+        what the image shows and the notes leave out. Someone who knows the notes by heart but has not seen the image
+        must not be able to answer: ask about the less obvious parts, not the one anybody would guess.
+        Never ask about colours, layout or how the image looks.
         Use only what is seen in the image or stated in the notes. Never guess a value: ask for a number only if that
-        number is printed in the image. Ask which is larger only if the difference is plain to see.
+        number is printed in the image, and never for a rough or estimated one. Ask which is larger only if the
+        difference is plain to see.
         Name what to look at by what it is, such as "In the chart of monthly sales, ...". Never write "the image",
         "the picture", "above" or "below" to point at it.
         The question must not contain the answer, and must not say what only the image should tell.
@@ -97,7 +103,6 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
         what in the image makes the correct answer correct. The learner never sees the notes: never write "the notes"
         or "the text".
         All four options are about equally long. Do not use "all of the above" or "none of the above".
-        If the image holds nothing to ask about, such as decoration, a logo or a plain photo, give no question.
         """;
 
     /// <summary>Words that point at the picture instead of naming what is in it.</summary>
@@ -108,6 +113,10 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
         @"|\b(shown|pictured|depicted|seen) (above|below|here)\b|\b(bilden|figuren) (ovan|nedan)\b|\bden här bilden\b",
         RegexOptions.IgnoreCase)]
     private static partial Regex PointsAtImage();
+
+    /// <summary>A value that is read off by eye may be read otherwise by the learner.</summary>
+    [GeneratedRegex(@"\b(approximately|roughly|estimated?|ungefär|cirka)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex Estimate();
 
     public async Task<List<Question>> GenerateAsync(
         Pack pack, int count, PackProgress progress, Random random,
@@ -265,11 +274,13 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
         var reply = await model.CompleteAsync(
             ImageWriterRules, prompt.ToString(), ImageSchema, 0.8, [data], writtenBy, cancel);
         var left = count;
-        foreach (var d in (Read<Drafts>(reply)?.Questions ?? []).OfType<Draft>())
+        var read = Read<Drafts>(reply);
+        if (read?.Facts == false) return;
+        foreach (var d in (read?.Questions ?? []).OfType<Draft>())
         {
             if (left == 0) break;
-            if (ToQuestion(d, domain, topic, "") is not { } q || PointsAtImage().IsMatch(q.Text) || StandsOut(q))
-                continue;
+            if (ToQuestion(d, domain, topic, "") is not { } q || PointsAtImage().IsMatch(q.Text)
+                || Estimate().IsMatch(q.Text) || StandsOut(q)) continue;
             var answer = q.Options[0].Text;
             // One image seldom has two things to ask with the same answer: it is the same question in other words.
             if (asked.Any(a => a.Options.Any(o => o.Correct && Core(o.Text, domain) == Core(answer, domain))))
@@ -494,7 +505,8 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
         catch (JsonException) { return null; }
     }
 
-    private sealed record Drafts(List<Draft>? Questions);
+    /// <param name="Facts">Only asked for of an image: whether there is something to learn from it.</param>
+    private sealed record Drafts(List<Draft>? Questions, bool? Facts = null);
     private sealed record Draft(
         int? Statement, string? Name, string? Question, string? Correct, string? Explanation, List<Wrong?>? Wrong);
     private sealed record Wrong(string Text, string? Why);
@@ -512,9 +524,10 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
         properties = new Dictionary<string, object>
         {
             ["shows"] = Text,
+            ["facts"] = new { type = "boolean" },
             ["questions"] = new { type = "array", items = DraftSchema(numbered: false, named: false) },
         },
-        required = new[] { "shows", "questions" },
+        required = new[] { "shows", "facts", "questions" },
     };
 
     /// <param name="numbered">Whether each question first says which statement it is about.</param>
