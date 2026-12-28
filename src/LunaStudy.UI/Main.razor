@@ -50,6 +50,10 @@
         @NewResearchChoice
         @JobChoice
     }
+    else if (screen == Screen.Notes)
+    {
+        <Notes Pack="pack" OnBack="Home" />
+    }
     else if (screen == Screen.Home)
     {
         <h1>@pack.Title</h1>
@@ -75,6 +79,10 @@
                 <button class="primary" @onclick="StartAsync">
                     @(progress.Active is not null ? "Continue session" : "Start a session")
                 </button>
+                @if (NoteBook.HasNotes(pack))
+                {
+                    <button @ref="readButton" @onclick="ReadNotes">Read the notes</button>
+                }
             </div>
             @if (poolSize > 0 && poolSize < 3 * data.Settings.QuestionsPerSession)
             {
@@ -328,7 +336,7 @@
 <footer class="site-footer">lundqwist.se</footer>
 
 @code {
-    private enum Screen { Home, Writing, Quiz, Result, Questions, Research }
+    private enum Screen { Home, Writing, Quiz, Result, Questions, Research, Notes }
 
     private const string NotLoaded =
         "The research file could not be loaded. Check that it can be opened and that there is room to save it.";
@@ -455,6 +463,9 @@
 
     private ElementReference notice;
     private bool showNotice;
+
+    private ElementReference readButton;
+    private bool backFromNotes;
 
     /// <summary>A question job is being started or thrown away.</summary>
     private bool busy;
@@ -816,6 +827,11 @@
             showFeedback = false;
             await feedback.FocusAsync();
         }
+        if (backFromNotes && screen == Screen.Home)
+        {
+            backFromNotes = false;
+            await readButton.FocusAsync();
+        }
         if (showNotice && (message is not null || replacing is not null))
         {
             showNotice = false;
@@ -849,8 +865,19 @@
         : option.Correct ? "✓"
         : chosen.Contains(index) ? "✗" : "";
 
+    private void ReadNotes()
+    {
+        message = null;
+        replacing = null;
+        confirmReset = false;
+        confirmRemove = false;
+        confirmThrow = false;
+        screen = Screen.Notes;
+    }
+
     private void Home()
     {
+        backFromNotes = screen == Screen.Notes;
         message = null;
         replacing = null;
         confirmThrow = false;
