@@ -87,7 +87,7 @@ public sealed class WindowsDevice : IDevice
 
     public bool? OllamaInstalled => FindOllama() is not null;
 
-    public bool CanInstallOllama => true;
+    public bool MakesQuestions => true;
 
     public Task<bool> StartOllamaAsync()
     {

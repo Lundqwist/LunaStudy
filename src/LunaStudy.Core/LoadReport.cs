@@ -8,7 +8,8 @@ public static class LoadReport
     /// <param name="perSession">The questions a session takes.</param>
     /// <param name="ollamaReady">Whether a model can write questions now.</param>
     /// <param name="canMakeBatteries">Whether "Make question batteries" is offered.</param>
-    public static string Loaded(Pack pack, int perSession, bool ollamaReady, bool canMakeBatteries)
+    /// <param name="makesQuestions">Whether questions can ever be made on this device.</param>
+    public static string Loaded(Pack pack, int perSession, bool ollamaReady, bool canMakeBatteries, bool makesQuestions = true)
     {
         var (finished, fromTerms) = Sizes(pack);
         var lines = new List<string>();
@@ -18,6 +19,7 @@ public static class LoadReport
             if (fromTerms > 0) lines.Add($"{Count(fromTerms, "question")} can be asked from its terms.");
             lines.Add(canMakeBatteries ? "Ollama can write questions from the notes: see \"Make question batteries\" below."
                 : ollamaReady ? "Ollama can write questions from the notes."
+                : !makesQuestions ? "Use a file with finished questions."
                 : "To have questions written from the notes, Ollama is needed. Without it, use a file with finished questions.");
         }
         else

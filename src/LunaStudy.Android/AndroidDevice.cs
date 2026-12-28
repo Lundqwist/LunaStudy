@@ -25,40 +25,6 @@ public sealed class AndroidDevice : IDevice
         }
     }
 
-    public async Task<IReadOnlyList<PickedFile>> PickSourcesAsync()
-    {
-        try
-        {
-            var files = (await FilePicker.Default.PickMultipleAsync())?.OfType<FileResult>().ToList() ?? [];
-            // Not on the screen's thread, so that large files do not freeze it.
-            return await Task.Run(async () =>
-            {
-                var picked = new List<PickedFile>();
-                foreach (var file in files) picked.Add(new PickedFile(file.FileName, await ReadOrNothingAsync(file)));
-                return picked;
-            });
-        }
-        catch (Exception e) when (e is Java.Lang.Exception or IOException or UnauthorizedAccessException)
-        {
-            throw new InvalidDataException("The files could not be read.", e);
-        }
-    }
-
-    private static async Task<byte[]> ReadOrNothingAsync(FileResult file)
-    {
-        try
-        {
-            using var stream = await file.OpenReadAsync();
-            var data = new MemoryStream();
-            await stream.CopyToAsync(data);
-            return data.ToArray();
-        }
-        catch (Exception e) when (e is Java.Lang.Exception or IOException or UnauthorizedAccessException)
-        {
-            return [];
-        }
-    }
-
     public async Task<string?> SaveFileAsync(string suggestedName, byte[] data)
     {
         var name = PackFile.SafeFileName(suggestedName);
@@ -161,10 +127,12 @@ public sealed class AndroidDevice : IDevice
         else window?.ClearFlags(Android.Views.WindowManagerFlags.KeepScreenOn);
     });
 
-    // An app cannot see what another has installed or start it. An answer from Ollama is the check.
-    public bool? OllamaInstalled => null;
+    // The Android app is only for taking tests. Research and questions are made on a computer.
+    public bool MakesQuestions => false;
 
-    public bool CanInstallOllama => false;
+    public Task<IReadOnlyList<PickedFile>> PickSourcesAsync() => Task.FromResult<IReadOnlyList<PickedFile>>([]);
+
+    public bool? OllamaInstalled => false;
 
     public Task<bool> StartOllamaAsync() => Task.FromResult(false);
 }

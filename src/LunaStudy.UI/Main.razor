@@ -89,30 +89,17 @@
         {
             <div class="panel notice">
                 <h3>Test-only mode</h3>
-                @if (Device.CanInstallOllama)
-                {
-                    <p>LunaStudy can write new questions for every session with a language model that runs on your own computer.
-                        Ollama was not found. It is free. The questions are made on your own computer, and your notes,
-                        files and answers stay there.</p>
-                    <p>1. Install and start Ollama.<br />
-                        2. Run <code>ollama pull @OllamaClient.SuggestedModel</code> (about 9 GB), or
-                        <code>ollama pull @OllamaClient.SmallModel</code> on a smaller computer.</p>
-                }
-                else
-                {
-                    <p>Making questions needs Ollama on this device.</p>
-                }
+                <p>LunaStudy can write new questions for every session with a language model that runs on your own computer.
+                    Ollama was not found. It is free. The questions are made on your own computer, and your notes,
+                    files and answers stay there.</p>
+                <p>1. Install and start Ollama.<br />
+                    2. Run <code>ollama pull @OllamaClient.SuggestedModel</code> (about 9 GB), or
+                    <code>ollama pull @OllamaClient.SmallModel</code> on a smaller computer.</p>
                 <div class="row">
-                    @if (Device.CanInstallOllama)
-                    {
-                        <button @onclick="@(() => Open(OllamaClient.DownloadUrl))">Download Ollama</button>
-                    }
+                    <button @onclick="@(() => Open(OllamaClient.DownloadUrl))">Download Ollama</button>
                     <button class="quiet" @onclick="CheckOllamaAsync">Check again</button>
                 </div>
-                @if (Device.CanInstallOllama)
-                {
-                    <p class="muted small">Until then the built-in questions are used.</p>
-                }
+                <p class="muted small">Until then the built-in questions are used.</p>
             </div>
         }
         else if (ollamaState == OllamaState.NotRunning)
@@ -346,7 +333,7 @@
         <div class="row">
             <button disabled="@busy" @onclick="ImportAsync">Use a prepared question file</button>
         </div>
-        <p class="muted small">A .md or .zip file with questions already made. No Ollama is needed.</p>
+        <p class="muted small">A .md or .zip file with questions already made.@(Device.MakesQuestions ? " No Ollama is needed." : "")</p>
     </div>;
 
     private RenderFragment NewResearchChoice => @<text>
@@ -424,7 +411,7 @@
     private string battery = "";
     private PackProgress progress = new();
     private OllamaStatus? ollama;
-    /// <summary>Null until Ollama has been asked the first time.</summary>
+    /// <summary>Null until Ollama has been asked the first time, and always on a device that only takes tests.</summary>
     private OllamaState? ollamaState;
     private bool starting;
     private string? message;
@@ -509,6 +496,7 @@
 
     private async Task CheckOllamaAsync()
     {
+        if (!Device.MakesQuestions) return;
         ollama = await Ollama.GetStatusAsync();
         ollamaState = ollama.State(Device.OllamaInstalled);
         Ollama.Model = ollama.Choose(data.Settings.Model);
@@ -516,6 +504,7 @@
 
     private void LoadJob()
     {
+        if (!Device.MakesQuestions) return;
         jobUnread = !Run.TryLoad();
         if (Run.LoadWarning is { } warning) message = warning;
     }
@@ -705,8 +694,8 @@
             if (questions is null)
             {
                 message = poolSize > 0
-                    ? $"There {(poolSize == 1 ? "is" : "are")} only {Questions(poolSize)} here, and no new combination of {data.Settings.QuestionsPerSession} was found. Choose fewer questions per session, or load or make more questions."
-                    : ollamaState == OllamaState.NotFound && !Device.CanInstallOllama
+                    ? $"There {(poolSize == 1 ? "is" : "are")} only {Questions(poolSize)} here, and no new combination of {data.Settings.QuestionsPerSession} was found. Choose fewer questions per session, or load {(Device.MakesQuestions ? "or make " : "")}more questions."
+                    : !Device.MakesQuestions
                         ? "This research file has no questions of its own. A prepared file with questions is needed."
                         : "This research file has no questions of its own. Start Ollama so they can be written.";
                 screen = Screen.Home;
@@ -960,7 +949,7 @@
         Change(s => s.Pack = added.Title);
         LoadPacks(added.Title);
         message = LoadReport.Loaded(added, data.Settings.QuestionsPerSession, CanMakeQuestions && data.Settings.UseOllama,
-            CanMakeQuestions && Run.Job is null && HasNotes);
+            CanMakeQuestions && Run.Job is null && HasNotes, Device.MakesQuestions);
     }
 
     private void ResetProgress()

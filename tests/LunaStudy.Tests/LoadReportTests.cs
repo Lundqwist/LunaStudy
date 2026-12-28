@@ -99,6 +99,15 @@ public sealed class LoadReportTests : IDisposable
     }
 
     [Fact]
+    public void On_a_device_only_for_tests_nothing_is_said_about_Ollama()
+    {
+        var report = LoadReport.Loaded(ResearchParser.Parse(Terms), 3, false, false, makesQuestions: false);
+
+        Assert.DoesNotContain("Ollama", report);
+        Assert.Contains("Use a file with finished questions.", report);
+    }
+
+    [Fact]
     public void A_term_only_file_says_how_many_questions_the_terms_give()
     {
         var lines = Report(Terms, perSession: 3);

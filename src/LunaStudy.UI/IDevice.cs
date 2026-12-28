@@ -5,6 +5,10 @@ public sealed record PickedFile(string Name, byte[] Data);
 /// <summary>What the screens need from the device they run on. Each app has its own.</summary>
 public interface IDevice
 {
+    /// <summary>Whether research and question-making belong on this device. If not, it is only for taking tests:
+    /// Ollama is never looked for, and nothing about it is shown.</summary>
+    bool MakesQuestions { get; }
+
     Task<PickedFile?> PickResearchAsync();   // null when cancelled
     /// <summary>Lets the user pick files to make research from. Empty when cancelled. A file that could not be read
     /// has no data. Throws <see cref="InvalidDataException"/>, with a message to show, if none can be picked.</summary>
@@ -18,7 +22,6 @@ public interface IDevice
 
     /// <summary>Null if the device cannot tell.</summary>
     bool? OllamaInstalled { get; }
-    bool CanInstallOllama { get; }
     /// <summary>Starts an installed Ollama. False if it could not be started.</summary>
     Task<bool> StartOllamaAsync();
 }
