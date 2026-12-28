@@ -106,4 +106,22 @@ public sealed partial class ImageQuestionTests
         await screen.Click("Undo");
         Assert.Equal(ReviewState.Approved, job.StateOf(job.FromImages[1]));
     }
+
+    /// <summary>After the last question the row of buttons has only Previous, Undo and Back, so that Undo stands
+    /// where "Drop it" was.</summary>
+    [Theory]
+    [InlineData("Drop it", ReviewState.Dropped)]
+    [InlineData("Use it", ReviewState.Approved)]
+    public async Task A_double_click_on_the_last_question_does_not_take_the_choice_back(
+        string button, ReviewState chosen)
+    {
+        var job = await WithImageQuestions();
+        var screen = await LookThrough(job);
+        for (var i = 0; i < 3; i++) await screen.Click("Skip");
+        await screen.Click(button);
+
+        await screen.Click("Undo", clicks: 2);
+
+        Assert.Equal(chosen, job.StateOf(job.FromImages[3]));
+    }
 }

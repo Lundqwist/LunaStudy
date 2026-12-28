@@ -69,9 +69,9 @@
         <button type="button" @onclick="e => Choose(e, Job.Drop)">Drop it</button>
         <button type="button" @onclick="e => Skip(e)">Skip</button>
     }
-    <button type="button" class="quiet" disabled="@(at == 0)" @onclick="Previous">Previous</button>
-    <button type="button" class="quiet" disabled="@(!Job.CanUndo)" @onclick="Undo">Undo</button>
-    <button type="button" class="quiet" @onclick="OnClose">Back to the result</button>
+    <button type="button" class="quiet" disabled="@(at == 0)" @onclick="e => Previous(e)">Previous</button>
+    <button type="button" class="quiet" disabled="@(!Job.CanUndo)" @onclick="e => Undo(e)">Undo</button>
+    <button type="button" class="quiet" @onclick="e => Close(e)">Back to the result</button>
 </div>
 
 @code {
@@ -118,13 +118,17 @@
 
     private void ToFirstWaiting() => Show(FirstWaiting() ?? at);
 
-    private void Previous()
+    private void Previous(MouseEventArgs e)
     {
+        if (e.Detail > 1) return;
         note = null;
         Show(Math.Max(0, at - 1));
     }
 
-    // The second click of a double click would answer a question that has not been seen.
+    private Task Close(MouseEventArgs e) => e.Detail > 1 ? Task.CompletedTask : OnClose.InvokeAsync();
+
+    // The second click of a double click would answer a question that has not been seen. After the last question it can
+    // land on another button, which has moved to where the first click was, so all of them leave it out.
     private async Task Choose(MouseEventArgs e, Action<Question> choice)
     {
         if (e.Detail > 1 || at >= questions.Count) return;
@@ -149,8 +153,9 @@
         Show(Math.Min(questions.Count, at + 1));
     }
 
-    private async Task Undo()
+    private async Task Undo(MouseEventArgs e)
     {
+        if (e.Detail > 1) return;
         note = null;
         try
         {
