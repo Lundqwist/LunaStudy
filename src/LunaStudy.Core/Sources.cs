@@ -11,6 +11,7 @@ public sealed record SourceImage(string File, byte[] Bytes, string Description, 
     /// </summary>
     internal const string WordsMark = "Text in the image: ";
 
+    public string MediaType => PackFile.MediaType(File) ?? "application/octet-stream";
     /// <summary>The line that shows it in a text.</summary>
     public string Line => $"![{Description}]({File})";
     /// <summary>The line that says where it is from. It goes after <see cref="Line"/>.</summary>

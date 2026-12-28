@@ -37,12 +37,13 @@
         <textarea rows="4" autocapitalize="off" spellcheck="false" disabled="@Locked"
                   @bind="Draft.NewAddresses" @bind:event="oninput"></textarea>
     </label>
-    <p class="muted small">Only the pages you list are fetched, and those sites see the visit, as with any browser. Your
-        files and notes stay on your device.</p>
+    <p class="muted small">Only the pages you list and the images on them are fetched. Those sites, and the sites the images
+        are on, see the visit, as with any browser. Your files and notes stay on your device.</p>
     <div class="row">
         <button disabled="@Locked" @onclick="AddFilesAsync">Add files</button>
     </div>
-    <p class="muted small">Text, Markdown, web page, PDF or Word (.docx) files.</p>
+    <p class="muted small">Text, Markdown, web page, PDF or Word (.docx) files. Also image files, for your own .md and
+        .html files that show them.</p>
 </div>
 
 @if (note is not null)
@@ -119,6 +120,27 @@
                         </ul>
                     </details>
                 }
+                @if (source.Images.Count > 0)
+                {
+                    <SourceImages Images="source.Images" Disabled="Locked"
+                                  OnRemove="@(image => Draft.RemoveImage(source, image))" />
+                }
+            </li>
+        }
+    </ul>
+}
+
+@if (Draft.UnusedImageFiles is { Count: > 0 } unused)
+{
+    <h2>Image files that are not used</h2>
+    <p class="muted small">No file shows these. An image comes along when a .md or .html file that shows it is added with it.</p>
+    <ul class="sources">
+        @foreach (var name in unused)
+        {
+            <li @key="name">
+                <div><strong>@name</strong></div>
+                <button class="quiet" aria-label="@($"Remove {name}")" disabled="@Locked"
+                        @onclick="@(() => Draft.RemoveImageFile(name))">Remove</button>
             </li>
         }
     </ul>
@@ -163,6 +185,24 @@
         </div>
     }
 
+    var images = Draft.Sources.SelectMany(s => s.Images).Select(i => i.File).Distinct().ToList();
+    if (images.Count > 0)
+    {
+        var drawings = images.Count(file => file.EndsWith(".svg", StringComparison.OrdinalIgnoreCase));
+        <div class="panel">
+            <p><strong>@(images.Count == 1 ? "1 image" : $"{images.Count} images") came along.</strong></p>
+            @if (Draft.Sources.Any(s => s.Result?.Note is not null))
+            {
+                <p>What did not come along is noted at its source above.</p>
+            }
+            @if (Draft.Sources.Any(s => s.Parts.Any(p => !p.Ticked)))
+            {
+                <p>Images in parts that are not ticked get no questions.</p>
+            }
+            <ImageModelNote Count="images.Count - drawings" Drawings="drawings" TextModel="@TextModel" />
+        </div>
+    }
+
     <div class="row">
         @if (unread)
         {
@@ -197,6 +237,8 @@
     /// <summary>Whether there may be a job that could not be read.</summary>
     [Parameter] public bool JobUnread { get; set; }
     [Parameter] public bool Busy { get; set; }
+    /// <summary>The model that would write the text questions.</summary>
+    [Parameter] public string TextModel { get; set; } = "";
     /// <summary>Starts making questions for the research.</summary>
     [Parameter] public EventCallback<ResearchPack> OnStart { get; set; }
     [Parameter] public EventCallback OnBack { get; set; }
