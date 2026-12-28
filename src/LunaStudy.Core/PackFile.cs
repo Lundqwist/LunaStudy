@@ -77,15 +77,20 @@ public static partial class PackFile
         // No empty parts, so no leading "/". Windows drops trailing dots and spaces, which also rules out "..".
         && path.Split('/').All(part => part.Length > 0 && part[^1] is not ('.' or ' ') && !DeviceName().IsMatch(part));
 
-    internal static string? MediaType(string file) => Path.GetExtension(file).ToLowerInvariant() switch
+    private static readonly Dictionary<string, string> MediaTypes = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".png" => "image/png",
-        ".jpg" or ".jpeg" => "image/jpeg",
-        ".gif" => "image/gif",
-        ".webp" => "image/webp",
-        ".svg" => "image/svg+xml",
-        _ => null,
+        [".png"] = "image/png",
+        [".jpg"] = "image/jpeg",
+        [".jpeg"] = "image/jpeg",
+        [".gif"] = "image/gif",
+        [".webp"] = "image/webp",
+        [".svg"] = "image/svg+xml",
     };
+
+    /// <summary>The endings of the images that can be shown, each with its dot.</summary>
+    public static IReadOnlyCollection<string> ImageEndings => MediaTypes.Keys;
+
+    internal static string? MediaType(string file) => MediaTypes.GetValueOrDefault(Path.GetExtension(file));
 
     internal static string Hash(byte[] data) => Convert.ToHexString(SHA256.HashData(data));
 

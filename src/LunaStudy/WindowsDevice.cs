@@ -22,11 +22,12 @@ public sealed class WindowsDevice : IDevice
 
     public async Task<IReadOnlyList<PickedFile>> PickSourcesAsync()
     {
-        var types = string.Join(";", FileText.Endings.Select(ending => "*" + ending));
+        // Images too, for the web pages and Markdown files that show them.
+        var types = string.Join(";", FileText.Endings.Concat(PackFile.ImageEndings).Select(ending => "*" + ending));
         var dialog = new OpenFileDialog
         {
             Multiselect = true,
-            Filter = $"Text, web pages, PDF and Word ({types})|{types}|All files (*.*)|*.*",
+            Filter = $"Text, web pages, PDF, Word and images ({types})|{types}|All files (*.*)|*.*",
         };
         if (dialog.ShowDialog() != true) return [];
         var paths = dialog.FileNames;

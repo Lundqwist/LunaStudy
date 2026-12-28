@@ -1,20 +1,10 @@
-using System.Text.RegularExpressions;
-
 namespace LunaStudy.Core;
 
 /// <summary>Reads the user's own files. The file name's ending says how. No image is fetched for them: those inside
 /// a file and those picked with it are used.</summary>
-public static partial class FileText
+public static class FileText
 {
-    [GeneratedRegex(@"\\([\[\]\\])")]
-    private static partial Regex EscapedInDescription();
-
     private static readonly IReadOnlyDictionary<string, byte[]> NoImages = new Dictionary<string, byte[]>();
-
-    /// <summary>A line that is one image and nothing else.</summary>
-    [GeneratedRegex(@"^[ \t]*!\[(?<alt>(?:\\.|[^\]\\])*)\]\(\s*(?<path><[^<>]*>|(?>(?:[^()\s]|\([^()\s]*\))*))(\s+""[^""]*"")?\s*\)[ \t\r]*$",
-        RegexOptions.Multiline)]
-    private static partial Regex ImageLine();
 
     private static readonly Dictionary<string, Func<string, byte[], SourceResult>> Readers = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -66,57 +56,56 @@ public static partial class FileText
         var files = new Files(picked);
         var kept = new KeptImages();
         foreach (var image in page.Images())
-            if ((image.Drawing ?? files.Find(image.Addresses)) is { } bytes) kept.Add(image, bytes, name);
+            if ((image.Drawing ?? files.Find(image.Addresses)) is { } bytes && !kept.Add(image, bytes, name))
+                files.Rejected(bytes);
         var (title, text) = page.Read(kept.Of);
         return SourceResult.Of(title.Length > 0 ? title : Path.GetFileNameWithoutExtension(name), name, text,
             files.Note, images: kept.All).Asking(files.Wanted);
     }
 
-    /// <summary>The text with the lines of the images that are there made ready for the pack. Other lines stay as
-    /// they are.</summary>
     private static SourceResult Markdown(string name, byte[] data, IReadOnlyDictionary<string, byte[]> picked)
     {
         var files = new Files(picked);
-        var kept = new Dictionary<string, SourceImage>(StringComparer.Ordinal);
-        var text = ImageLine().Replace(TextBytes.Decode(data, oldIfNotUtf8: true), line =>
-        {
-            var address = line.Groups["path"].Value.Trim('<', '>').Trim();
-            var description = EscapedInDescription().Replace(line.Groups["alt"].Value, "$1").Trim();
-            var end = line.Value.EndsWith('\r') ? "\r" : "";
-            if (!ImageFilter.IsDecoration([HtmlImage.FileName(address)])
-                && files.Find([address]) is { } bytes
-                && ImageFilter.Take(bytes, description, name) is { } image)
-            {
-                kept.TryAdd(image.File, image);
-                var rest = ImageFilter.TooLong(description) is { } full ? $"\n\n{full}" : "";
-                return $"{image.Line}\n{image.SourceLine}{rest}{end}";
-            }
-            // An image inside the file would otherwise be counted as a very long text.
-            if (!address.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return line.Value;
-            return (description.Length > 0 ? $"[Image: {description}]" : "[Image]") + end;
-        });
-        return SourceResult.Of(Path.GetFileNameWithoutExtension(name), name, text, files.Note,
-            images: [.. kept.Values]).Asking(files.Wanted);
+        var images = new MarkdownImages(name, files);
+        var text = images.Place(TextBytes.Decode(data, oldIfNotUtf8: true));
+        return SourceResult.Of(Path.GetFileNameWithoutExtension(name), name, text, files.Note, images: images.All)
+            .Asking(files.Wanted);
     }
 
-    /// <summary>Finds the images of one file, and counts those that are not there.</summary>
-    private sealed class Files(IReadOnlyDictionary<string, byte[]> picked)
+    /// <summary>Finds the images of one file, and counts those that are not there or cannot be used.</summary>
+    internal sealed class Files(IReadOnlyDictionary<string, byte[]> picked)
     {
         private int missing;
+        private int unusable;
 
         public HashSet<string> Wanted { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-        public string? Note => missing == 0 ? null
-            : $"{missing} {(missing == 1 ? "image is" : "images are")} not included. Nothing is fetched for a file: " +
-              "add the image files together with it.";
+        public string? Note
+        {
+            get
+            {
+                List<string> notes = [];
+                if (missing > 0)
+                    notes.Add($"{missing} {(missing == 1 ? "image is" : "images are")} not included. Nothing is fetched " +
+                        "for a file: add the image files together with it.");
+                if (unusable > 0)
+                    notes.Add($"{unusable} {(unusable == 1 ? "image" : "images")} could not be used: larger than 10 MB, " +
+                        "or not an image that can be shown.");
+                return notes.Count == 0 ? null : string.Join(' ', notes);
+            }
+        }
 
         public byte[]? Find(IReadOnlyList<string> addresses)
         {
             byte[]? found = null;
+            var broken = false;
             foreach (var address in addresses)
             {
                 if (address.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+                {
                     found ??= KeptImages.FromData(address);
+                    broken = found is null;
+                }
                 else if (HtmlImage.FileName(address) is { } file)
                 {
                     var remote = address.StartsWith("//") || address.StartsWith("http:", StringComparison.OrdinalIgnoreCase)
@@ -126,8 +115,16 @@ public static partial class FileText
                     found ??= picked.GetValueOrDefault(file);
                 }
             }
-            if (found is null) missing++;
+            if (found is null)
+                if (broken) unusable++;
+                else missing++;
             return found;
+        }
+
+        /// <summary>Told of an image that was found and not taken.</summary>
+        public void Rejected(byte[] data)
+        {
+            if (ImageFilter.Unusable(data)) unusable++;
         }
     }
 }

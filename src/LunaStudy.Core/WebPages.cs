@@ -270,10 +270,16 @@ public sealed partial class WebPages : IDisposable
         {
             if (missed == Missed.TooLarge) large++;
             else if (missed == Missed.Limit) skipped++;
-            // What is not an image, or of a kind that cannot be shown.
-            else if (data is null || ImageFilter.Ending(data) is null) failed++;
+            else if (data is null) failed++;
+            // From a "data:" address, which no limit has been set on yet.
+            else if (data.Length > MaxSize) large++;
             else
-                foreach (var image in images) kept.Add(image, data, from);
+            {
+                var taken = false;
+                foreach (var image in images) taken |= kept.Add(image, data, from);
+                // What is not an image, or of a kind that cannot be shown.
+                if (!taken && ImageFilter.Unusable(data)) failed++;
+            }
         }
         List<string> notes = [];
         if (failed > 0) notes.Add($"{Count(failed)} could not be fetched or shown.");
