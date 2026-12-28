@@ -173,6 +173,45 @@ public class DocumentImageTests
     }
 
     [Fact]
+    public void Pdf_with_little_text_is_taken_for_its_image_and_one_with_none_is_not()
+    {
+        var little = new Pdf();
+        little.Page(800, "Figure 1: Sales per month.").AddPng(Png(300, 220), At(500));
+        var scan = new Pdf();
+        for (var i = 0; i < 3; i++) scan.Page().AddPng(Png(600, 850, (byte)(i * 40)), new PdfRectangle(0, 0, 595, 842));
+
+        Assert.Single(Read(little).Source!.Images);
+        var none = Read(scan);
+        Assert.Null(none.Source);
+        Assert.Equal("It contains only pictures of text.", none.Problem);
+    }
+
+    [Fact]
+    public void Pdf_keeps_the_first_300_images_and_says_that_the_number_is_the_reason()
+    {
+        var pdf = new Pdf();
+        pdf.Page(800, Filler);
+        for (var i = 0; i < 302; i++) pdf.Page(800, $"Page of picture {i}.").AddJpeg(Jpg(300 + i, 220), At(500));
+
+        var result = Read(pdf);
+
+        Assert.Equal(300, result.Source!.Images.Count);
+        Assert.Equal("Image from page 2", result.Source.Images[0].Description);
+        Assert.Equal("Image from page 301", result.Source.Images[^1].Description);
+        Assert.Contains("2 pictures are not included: at most 300 from one file.", result.Note);
+    }
+
+    [Fact]
+    public void Pdf_reading_stops_when_it_is_cancelled()
+    {
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        var pdf = new Pdf();
+        pdf.Page(800, Filler);
+        Assert.Throws<OperationCanceledException>(() => PdfText.Read("doc.pdf", pdf.Build(), cancel: cancelled.Token));
+    }
+
+    [Fact]
     public void Pdf_picture_in_strips_is_counted_once()
     {
         var pdf = new Pdf();
@@ -280,6 +319,20 @@ public class DocumentImageTests
 
         Assert.Single(result.Source!.Images);
         Assert.DoesNotContain(description, result.Source.Text);
+    }
+
+    [Fact]
+    public void Word_caption_describes_a_picture_that_has_no_description_of_its_own()
+    {
+        var file = Word($"<w:p>{Image("a")}</w:p>{P("Figure 1: Sales per month.")}<w:p>{Image("b", "Own words")}</w:p>{P("Figure 2: Costs.")}",
+            main =>
+            {
+                Picture(main, "a", Png(300, 220));
+                Picture(main, "b", Png(320, 220));
+            });
+
+        // Two short lines are little text, but the pictures are worth taking.
+        Assert.Equal(["Figure 1: Sales per month.", "Own words"], Read(file).Source!.Images.Select(i => i.Description));
     }
 
     private static void Fill(OpenXmlPart part, string xml)

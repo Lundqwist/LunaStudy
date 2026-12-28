@@ -85,7 +85,8 @@ images, such as logos and icons, are left out. Each source says what else did no
 - For your own .md and .html files, add the image files together with them. Nothing is fetched for a file.
 - At most 100 images from a web page and 300 from a PDF or Word file, 10 MB each, and 100 MB in all. From a PDF, those
   that come first are taken.
-- A file with images is taken even if it has almost no text.
+- A file with images is taken even if it has very little text, but not a PDF with no text at all: those are most often
+  scanned pages.
 - A picture in a Word file with no description of its own gets that of its figure caption.
 - Graphs and drawings in a PDF are made into images, with their captions. A few can be missed or cut wrongly, and other
   things, such as QR codes, can come along: look through them and remove those you do not want. In scanned pages with

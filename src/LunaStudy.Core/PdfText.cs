@@ -150,7 +150,9 @@ public static partial class PdfText
                 return SourceResult.Of(
                     name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name, name, text,
                     notes.Count > 0 ? string.Join(" ", notes) : null,
-                    pictures && length == 0 ? Pictures : "It has almost no text.", images.Images);
+                    pictures && length == 0 ? Pictures : "It has almost no text.", images.Images,
+                    // Without any text the pictures are most likely scanned pages, which cannot be read.
+                    imagesEnough: length > 0);
             });
         }
         finally
