@@ -1,0 +1,169 @@
+@using System.IO
+
+@* The questions made from images, one at a time, for the user to approve or drop. *@
+
+<h1>Questions from images</h1>
+<p><strong>@Job.Title</strong></p>
+
+<div class="review" role="group" tabindex="-1" @ref="current" aria-label="@Heading">
+    @if (at < questions.Count)
+    {
+        var question = questions[at];
+        var state = Job.StateOf(question);
+        <div class="row between muted small">
+            <span>@Heading</span>
+            <span>@question.Domain: @question.Topic</span>
+        </div>
+        <p class="question">@question.Text</p>
+        <QuestionImages @key="question" Pack="Job.Source" Images="question.Images" />
+        @if (question.CorrectCount > 1)
+        {
+            <p class="muted">@question.CorrectCount answers are marked as right.</p>
+        }
+        <ul class="options review-options">
+            @foreach (var option in question.Options)
+            {
+                <li class="@(option.Correct ? "right" : null)">
+                    <span class="mark" aria-hidden="true">@(option.Correct ? "✓" : "○")</span>
+                    <span>@option.Text @if (option.Correct)
+                        {
+                            <strong class="marked">Marked as right</strong>
+                        }</span>
+                </li>
+            }
+        </ul>
+        @if (question.Explanation.Length > 0)
+        {
+            <p>@question.Explanation</p>
+        }
+        @if (question.WrittenBy.Length > 0)
+        {
+            <p class="muted small">Written by @question.WrittenBy. About one in three questions from images was wrong in
+                our test.</p>
+        }
+        <p><strong>@(state == ReviewState.Approved ? "You chose to use it."
+            : state == ReviewState.Dropped ? "You dropped it." : "Waiting for your choice.")</strong></p>
+    }
+    else
+    {
+        <div class="panel">
+            <p>That was the last question.</p>
+            @if (Job.ToReview > 0)
+            {
+                <p>@Job.ToReview still @(Job.ToReview == 1 ? "waits" : "wait") for your look.</p>
+                <button type="button" @onclick="ToFirstWaiting">Show @(Job.ToReview == 1 ? "it" : "them")</button>
+            }
+        </div>
+    }
+</div>
+
+<p class="muted" role="status">@Job.Approved to be used, @Job.Dropped dropped, @Job.ToReview waiting.</p>
+@if (note is not null)
+{
+    <div class="panel notice" role="alert">@note</div>
+}
+<div class="row">
+    @if (at < questions.Count)
+    {
+        <button type="button" class="primary" @onclick="e => Choose(e, Job.Approve)">Use it</button>
+        <button type="button" @onclick="e => Choose(e, Job.Drop)">Drop it</button>
+        <button type="button" @onclick="e => Skip(e)">Skip</button>
+    }
+    <button type="button" class="quiet" disabled="@(at == 0)" @onclick="Previous">Previous</button>
+    <button type="button" class="quiet" disabled="@(!Job.CanUndo)" @onclick="Undo">Undo</button>
+    <button type="button" class="quiet" @onclick="OnClose">Back to the result</button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public required QuestionJob Job { get; set; }
+    /// <summary>A choice was made or taken back.</summary>
+    [Parameter] public EventCallback OnChanged { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private IReadOnlyList<Question> questions = [];
+    /// <summary>The question shown, or the number of them when the last one is passed.</summary>
+    private int at;
+    private bool moved = true;
+    private string? note;
+    private ElementReference current;
+
+    private string Heading => at < questions.Count ? $"Question {at + 1} of {questions.Count}" : "No more questions";
+
+    protected override void OnInitialized()
+    {
+        questions = Job.FromImages;
+        at = FirstWaiting() ?? 0;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!moved) return;
+        moved = false;
+        await current.FocusAsync();
+    }
+
+    private int? FirstWaiting()
+    {
+        for (var i = 0; i < questions.Count; i++)
+            if (Job.StateOf(questions[i]) == ReviewState.Waiting)
+                return i;
+        return null;
+    }
+
+    private void Show(int index)
+    {
+        at = index;
+        moved = true;
+    }
+
+    private void ToFirstWaiting() => Show(FirstWaiting() ?? at);
+
+    private void Previous()
+    {
+        note = null;
+        Show(Math.Max(0, at - 1));
+    }
+
+    // The second click of a double click would answer a question that has not been seen.
+    private async Task Choose(MouseEventArgs e, Action<Question> choice)
+    {
+        if (e.Detail > 1 || at >= questions.Count) return;
+        note = null;
+        try
+        {
+            choice(questions[at]);
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException)
+        {
+            note = NotSaved;
+            return;
+        }
+        Show(at + 1);
+        await OnChanged.InvokeAsync();
+    }
+
+    private void Skip(MouseEventArgs e)
+    {
+        if (e.Detail > 1) return;
+        note = null;
+        Show(Math.Min(questions.Count, at + 1));
+    }
+
+    private async Task Undo()
+    {
+        note = null;
+        try
+        {
+            if (Job.Undo() is not { } question) return;
+            Show(questions.ToList().IndexOf(question));
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException)
+        {
+            note = NotSaved;
+            return;
+        }
+        await OnChanged.InvokeAsync();
+    }
+
+    private const string NotSaved = "Your choice could not be saved. Check that there is room on this device.";
+}

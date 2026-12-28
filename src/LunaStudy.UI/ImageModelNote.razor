@@ -8,8 +8,8 @@
         @if (model is not null)
         {
             <p>Questions from images are made with @model.@(model == TextModel ? "" : $" The text questions are made with {TextModel}.")
-                It takes about a minute per image. Questions from images are more often wrong than those from text,
-                so they are worth a look.</p>
+                It takes about a minute per image. Questions from images are often wrong, about one in three in
+                our test, so none is used until you have looked at it and approved it.</p>
         }
         else
         {

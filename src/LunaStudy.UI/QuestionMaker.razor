@@ -11,6 +11,10 @@
     <p>There are no questions being made.</p>
     <button @onclick="OnBack">Back to start</button>
 }
+else if (looking && !Run.Running)
+{
+    <ImageReview Job="job" OnChanged="Choice" OnClose="CloseLook" />
+}
 else if (Run.Running)
 {
     var news = Run.Progress;
@@ -26,7 +30,7 @@ else if (Run.Running)
             <p>Questions from images, made with @news.ImageModel</p>
             <div class="bar"><div style="width:@(100 * news.ImagesDone / Math.Max(1, news.ImagesTotal))%"></div></div>
             <p>@news.ImagesDone of @news.ImagesTotal images done</p>
-            <p><strong>@Count(news.Ready, "question") ready</strong>, @news.ImageQuestions of them from images</p>
+            <p><strong>@Count(news.Ready, "question") made</strong>, @news.ImageQuestions of them from images</p>
             <p class="muted">Now: @news.Topic</p>
         }
         else
@@ -41,8 +45,8 @@ else if (Run.Running)
     if (news is { InImages: true })
     {
         <p>@news.ImageModel looks at each image, and writes and checks questions about it. It takes about a minute
-            per image, and the work is saved all the time. Questions from images are more often wrong than those from
-            text, so they are worth a look.</p>
+            per image, and the work is saved all the time. Questions from images are often wrong, about one in three in
+            our test, so none is used until you have looked at it and approved it.</p>
     }
     else
     {
@@ -69,8 +73,20 @@ else
     @if (result.New == 0)
     {
         <div class="panel notice">
-            <p>The text gave no new question that passed the check, so there is nothing to save. More source text gives
-                more.</p>
+            @if (job.ToReview > 0)
+            {
+                <p>There is nothing to save yet: @Count(job.ToReview, "question") from images
+                    @(job.ToReview == 1 ? "waits" : "wait") for your look. Approve at least one below.</p>
+            }
+            else if (job.Dropped > 0)
+            {
+                <p>You dropped all the questions from images, and there are no others, so there is nothing to save.</p>
+            }
+            else
+            {
+                <p>The text gave no new question that passed the check, so there is nothing to save. More source text
+                    gives more.</p>
+            }
         </div>
     }
     else
@@ -80,7 +96,7 @@ else
             <p>With the questions the research had, there are @Count(result.Pool, "question") to draw from:
                 @(result.Pool < QuestionsPerSession ? "not enough for one" : $"{result.Times} times a") session of @QuestionsPerSession.</p>
         </div>
-        @if (job.Finished && result.New < QuestionJob.Target)
+        @if (job.Finished && job.Ready < QuestionJob.Target)
         {
             <div class="panel notice">
                 <p>This is fewer than the goal of @QuestionJob.Target. The text did not give more good questions; more
@@ -133,8 +149,17 @@ else
                 from images.</strong></p>
             @if (job.ImageQuestions > 0)
             {
-                <p>@job.ImageModel wrote them. Questions from images are more often wrong than those from text, so they are
-                    worth a look.</p>
+                <p>@job.ImageModel wrote them. Questions from images are often wrong, about one in three in our test, so
+                    none is used until you have looked at it and approved it.</p>
+                <p><strong>@(job.ToReview > 0
+                    ? $"{Count(job.ToReview, "question")} from images {(job.ToReview == 1 ? "waits" : "wait")} for your look."
+                    : "You have looked at all of them.")</strong>
+                    @if (job.Approved + job.Dropped > 0)
+                    {
+                        @($"{job.Approved} to be used, {job.Dropped} dropped.")
+                    }</p>
+                <button type="button" disabled="@saving" @ref="lookButton" @onclick="Look">
+                    @(job.ToReview > 0 ? "Look through them" : "Look through them again")</button>
             }
             @if (without + unused.Count > 0)
             {
@@ -186,6 +211,11 @@ else
             <button class="primary" disabled="@saving" @onclick="SaveAsync">Save</button>
         }
         <button class="quiet" disabled="@saving" @onclick="OnBack">Back to start</button>
+        @if (result.New > 0 && job.ToReview > 0)
+        {
+            <span>@Count(job.ToReview, "question") from images still @(job.ToReview == 1 ? "waits" : "wait") for your
+                look and will be left out. Saving ends the work.</span>
+        }
     </div>
 }
 
@@ -201,6 +231,11 @@ else
 
     private Result? summary;
     private bool saving;
+    /// <summary>Whether the image questions are being looked through.</summary>
+    private bool looking;
+    /// <summary>Whether the button that opened the look-through is to get the focus back.</summary>
+    private bool looked;
+    private ElementReference lookButton;
     private string? note;
     private string? imageModel;
 
@@ -219,9 +254,26 @@ else
         var pool = QuestionBank.Build(pack, Random.Shared).Count;
         // Cut, not rounded, so that it never says more than there is.
         var times = Math.Floor(10.0 * pool / QuestionsPerSession) / 10;
-        return summary = new Result(job.Ready, pack.Batteries.Except(job.OwnBatteries).Count(), pool,
+        return summary = new Result(job.Usable, pack.Batteries.Except(job.OwnBatteries).Count(), pool,
             times.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture), job.Total, job.Unasked, job.Without,
             pack.ImageCount > 0);
+    }
+
+    private void Look()
+    {
+        note = null;
+        looking = true;
+    }
+
+    private void CloseLook() => (looking, looked) = (false, true);
+
+    private void Choice() => summary = null;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!looked) return;
+        looked = false;
+        await lookButton.FocusAsync();
     }
 
     private void RunImages()

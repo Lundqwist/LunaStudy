@@ -100,7 +100,9 @@ Questions from images need a model in Ollama that can see images, marked "vision
 the start which model it uses, or that none can: the images then stay in the notes, and only text questions are made.
 It takes about a minute per image. Every question is checked several times and dropped at the least doubt, also when
 it asks about colours, maps or values read by eye, so many images give few questions or none. Questions from images
-are still more often wrong than those from text, so they are worth a look. SVG drawings are shown, but give no
+are still often wrong: about one in three in our test. A question from an image is therefore used only after you have
+approved it. On the result screen, "Look through them" shows each one with its image and marked answer, and you choose
+to use it or drop it. Those you have not looked at when you save are left out. SVG drawings are shown, but give no
 questions.
 
 Before you save, "Make questions from the images" asks about images that were not used, once a model that can see them
