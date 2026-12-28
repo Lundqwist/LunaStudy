@@ -8,8 +8,8 @@ using DocumentFormat.OpenXml.Packaging;
 namespace LunaStudy.Core;
 
 /// <summary>The text of a Word file (.docx) as Markdown: headings, paragraphs, lists, tables, footnotes, endnotes,
-/// text boxes, headers and footers. Text deleted with "track changes" is left out. Nothing outside the file is read:
-/// links and other external parts are never followed.</summary>
+/// text boxes, headers and footers, with the pictures and what charts and SmartArt say. Text deleted with "track
+/// changes" is left out. Nothing outside the file is read: links and other external parts are never followed.</summary>
 public static partial class WordText
 {
     private const string Damaged = "It is damaged or is not a Word file.";
@@ -36,10 +36,14 @@ public static partial class WordText
         var main = document.MainDocumentPart;
         if (main?.Document?.Body is not { } body) return new SourceResult(name, null, Damaged);
 
-        var reader = new Reader(main, stop);
+        var pictures = new WordPictures(name);
+        var reader = new Reader(main, pictures, stop);
         reader.Blocks(body);
         reader.Rest();
-        return SourceResult.Of(Path.GetFileNameWithoutExtension(name), name, reader.Text.ToString());
+        var notes = new List<string>();
+        pictures.Tell(notes);
+        return SourceResult.Of(Path.GetFileNameWithoutExtension(name), name, reader.Text.ToString(),
+            notes.Count > 0 ? string.Join(" ", notes) : null, images: pictures.Images);
     }
 
     /// <summary>Unpacks everything once without keeping it, before the library keeps it in memory, and goes through
@@ -75,7 +79,7 @@ public static partial class WordText
     private static partial Regex RaisedNumber();
 
     /// <summary>Goes through the elements by name, so that those from newer versions of Word are read too.</summary>
-    private sealed class Reader(MainDocumentPart main, CancellationToken stop)
+    private sealed class Reader(MainDocumentPart main, WordPictures pictures, CancellationToken stop)
     {
         public StringBuilder Text { get; } = new();
 
@@ -90,6 +94,10 @@ public static partial class WordText
         /// <summary>The lists begun. One may start its numbers again, though it shares them with an earlier one.</summary>
         private readonly HashSet<string> begun = [];
         private bool inList;
+        /// <summary>The part being read, which its references are looked up in.</summary>
+        private OpenXmlPart part = main;
+        /// <summary>In page headers and footers, whose pictures are decoration.</summary>
+        private bool margin;
 
         /// <summary>The paragraphs and tables under an element.</summary>
         public void Blocks(OpenXmlElement parent)
@@ -107,13 +115,19 @@ public static partial class WordText
         public void Rest()
         {
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            var roots = main.HeaderParts.Select(p => (OpenXmlElement?)p.Header)
-                .Concat(main.FooterParts.Select(p => p.Footer));
-            foreach (var root in roots.OfType<OpenXmlElement>())
+            var roots = main.HeaderParts.Select(p => (Part: (OpenXmlPart)p, Root: (OpenXmlElement?)p.Header))
+                .Concat(main.FooterParts.Select(p => (Part: (OpenXmlPart)p, Root: (OpenXmlElement?)p.Footer)));
+            margin = true;
+            foreach (var (from, root) in roots)
             {
                 // Often the same on the first page and the others.
-                if (seen.Add(root.InnerText)) Blocks(root);
+                if (root is null || !seen.Add(root.InnerText + string.Concat(root.Descendants()
+                        .Where(d => d.LocalName == "docPr").SelectMany(d => d.GetAttributes())
+                        .Where(a => a.LocalName is "descr" or "title").Select(a => a.Value)))) continue;
+                part = from;
+                Blocks(root);
             }
+            (part, margin) = (main, false);
             foreach (var note in footnotes.Keys.ToList()) Note(footnotes, note, "Footnote");
             foreach (var note in endnotes.Keys.ToList()) Note(endnotes, note, "Endnote");
         }
@@ -131,12 +145,15 @@ public static partial class WordText
                     Add(marker + OneLine(text), list: true);
                 else Add(DocumentRead.NotHeading(text));
             }
-            After(line);
+            After(line, line.Drawings.Count > 0 && (IsCaption(paragraph.PreviousSibling()) || IsCaption(paragraph.NextSibling())));
         }
 
         /// <summary>What a paragraph or table holds beside its own text, and follows it.</summary>
-        private void After(Line line)
+        private void After(Line line, bool captioned = false)
         {
+            foreach (var drawing in line.Drawings)
+                foreach (var block in pictures.Blocks(drawing, part, !margin, captioned))
+                    Add(block);
             foreach (var box in line.Boxes) Blocks(box);
             foreach (var id in line.Footnotes) Note(footnotes, id, "Footnote");
             foreach (var id in line.Endnotes) Note(endnotes, id, "Endnote");
@@ -146,10 +163,13 @@ public static partial class WordText
         private void Note(Dictionary<string, OpenXmlElement> notes, string id, string kind)
         {
             if (!notes.Remove(id, out var note)) return;
+            var before = part;
+            part = (OpenXmlPart?)(kind == "Footnote" ? main.FootnotesPart : main.EndnotesPart) ?? main;
             var line = new Line();
             var paragraphs = Paragraphs(note, line);
             if (paragraphs.Length > 0) Add($"{kind}: {paragraphs}");
             After(line);
+            part = before;
         }
 
         private void Table(OpenXmlElement table)
@@ -201,6 +221,7 @@ public static partial class WordText
                     foreach (var box in line.Boxes) Walk(box);
                     found.Footnotes.AddRange(line.Footnotes);
                     found.Endnotes.AddRange(line.Endnotes);
+                    found.Drawings.AddRange(line.Drawings);
                 }
             }
         }
@@ -226,6 +247,10 @@ public static partial class WordText
                     case "br" or "cr": line.Text.Append('\n'); break;
                     case "noBreakHyphen": line.Text.Append('-'); break;
                     case "txbxContent": line.Boxes.Add(child); break;
+                    case "drawing" or "pict" or "object":
+                        line.Drawings.Add(child);
+                        Inline(child, line);
+                        break;
                     case "footnoteReference": if (Value(child, "id") is { } foot) line.Footnotes.Add(foot); break;
                     case "endnoteReference": if (Value(child, "id") is { } end) line.Endnotes.Add(end); break;
                     default: Inline(child, line); break;
@@ -249,7 +274,9 @@ public static partial class WordText
             {
                 if (child.LocalName == "AlternateContent")
                 {
-                    var choice = child.ChildElements.FirstOrDefault(c => c.LocalName == "Choice" && c.InnerText.Length > 0)
+                    // A picture or chart has no text of its own.
+                    var choice = child.ChildElements.FirstOrDefault(c => c.LocalName == "Choice"
+                            && (c.InnerText.Length > 0 || WordPictures.Shows(c)))
                         ?? child.ChildElements.FirstOrDefault(c => c.LocalName == "Fallback")
                         ?? child.ChildElements.FirstOrDefault();
                     if (choice is not null) yield return choice;
@@ -259,6 +286,12 @@ public static partial class WordText
                     yield return child;
             }
         }
+
+        /// <summary>Whether this is the paragraph that names a picture or table.</summary>
+        private bool IsCaption(OpenXmlElement? paragraph) =>
+            paragraph?.LocalName == "p" && Child(Child(paragraph, "pPr"), "pStyle") is { } style && Value(style, "val") is { } id
+            && styles.TryGetValue(id, out var found) && Child(found, "name") is { } name
+            && string.Equals(Value(name, "val"), "caption", StringComparison.OrdinalIgnoreCase);
 
         /// <summary>0 for the top level, or null for body text. Taken from the outline level, since the names of
         /// styles differ between languages.</summary>
@@ -374,6 +407,7 @@ public static partial class WordText
             public List<OpenXmlElement> Boxes { get; } = [];
             public List<string> Footnotes { get; } = [];
             public List<string> Endnotes { get; } = [];
+            public List<OpenXmlElement> Drawings { get; } = [];
         }
     }
 }
