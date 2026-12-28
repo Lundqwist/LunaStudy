@@ -182,19 +182,7 @@ public static partial class ResearchBuilder
 
         if (headings.Count == 0)
         {
-            var cut = NoteChunker.Split(text, PartLength);
-            // The line that says where an image is from stays with the image.
-            for (var i = 1; i < cut.Count; i++)
-                if (source.Images.FirstOrDefault(image => cut[i].StartsWith(image.SourceLine, StringComparison.Ordinal))
-                    is { } image)
-                {
-                    var length = image.SourceLine.Length;
-                    // With the words of a drawing, which come straight after.
-                    if (cut[i].AsSpan(length).StartsWith("\n" + SourceImage.WordsMark))
-                        length = cut[i].IndexOf('\n', length + 1) is var end && end >= 0 ? end : cut[i].Length;
-                    cut[i - 1] += cut[i][..length] + "\n";
-                    cut[i] = cut[i][length..];
-                }
+            var cut = KeepingImages(text, NoteChunker.Split(text, PartLength), source.Images);
             var parts = cut.Select(Body).Where(p => p.Length > 0)
                 .Select((body, i) => new Section([$"Part {i + 1}"], body))
                 .ToList();
@@ -233,6 +221,53 @@ public static partial class ResearchBuilder
             else sections.Add(new Section([.. path.Select(p => p.Text)], rest, true));
         }
         return sections;
+    }
+
+    /// <summary>Moves the cuts that fall between an image's lines, so that the line that says where it is from and
+    /// the words of a drawing stay with it. Those words would else be taken for text in the next part.</summary>
+    private static List<string> KeepingImages(string text, List<string> cut, IReadOnlyList<SourceImage> images)
+    {
+        if (images.Count == 0) return cut;
+        var files = images.Select(i => i.File).ToHashSet(StringComparer.Ordinal);
+        var sources = images.Select(i => i.SourceLine).ToHashSet(StringComparer.Ordinal);
+        // From an image line, past its caption, to the end of its source and words.
+        var blocks = new List<(int Start, int End)>();
+        var lines = text.Split('\n');
+        int at = 0, start = -1, waiting = 0;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var from = at;
+            at += lines[i].Length + 1;
+            // A caption is not longer than a part.
+            if (start >= 0 && from - start > PartLength) (start, waiting) = (-1, 0);
+            if (SourceImage.FileOf(lines[i]) is { } file && files.Contains(file))
+            {
+                if (start < 0) start = from;
+                waiting++;
+            }
+            else if (sources.Contains(lines[i]))
+            {
+                if (start < 0) start = from;
+                while (i + 1 < lines.Length && lines[i + 1].StartsWith(SourceImage.WordsMark, StringComparison.Ordinal))
+                    at += lines[++i].Length + 1;
+                if (--waiting > 0) continue;
+                blocks.Add((start, Math.Min(at, text.Length)));
+                (start, waiting) = (-1, 0);
+            }
+        }
+
+        var parts = new List<string>();
+        int done = 0, end = 0, block = 0;
+        foreach (var part in cut)
+        {
+            end += part.Length;
+            while (block < blocks.Count && blocks[block].End <= end) block++;
+            var here = block < blocks.Count && blocks[block].Start < end ? blocks[block].End : end;
+            if (here <= done) continue;
+            parts.Add(text[done..here]);
+            done = here;
+        }
+        return parts;
     }
 
     /// <summary>The heading lines by line number. A "#" line in a code block is not one.</summary>
