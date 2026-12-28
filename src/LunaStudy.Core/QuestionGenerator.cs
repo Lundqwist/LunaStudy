@@ -14,6 +14,8 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
     public const int BatchSize = 3;
     private const int MaxChunk = 6000;
     private const int MaxEarlier = 40;
+    /// <summary>What a description that gives the answer away is replaced with.</summary>
+    private const string PlainDescription = ImageFilter.NoDescription;
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
 
     private const string WriterRules =
@@ -74,6 +76,38 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
     /// <summary>How many times longer than the longest wrong answer a right one of several words may be.</summary>
     private const double MaxLonger = 1.4;
     private const int ShortAnswerWords = 6;
+
+    private const string ImageWriterRules =
+        """
+        You write multiple choice questions for a certification exam about an image: a chart, diagram, table,
+        drawing, screenshot or photo. The learner sees the image beside the question, but never the notes.
+        First write in "shows" what can be read in the image: its title, its parts, the labels and printed values,
+        and how the parts are connected or compare.
+        Every question must be impossible to answer without looking at the image: ask which is highest or lowest,
+        what comes before or after something, what is connected to what, what a cell or label says, how two things
+        compare, or how something changes. Never ask what the notes or common knowledge already answer.
+        Use only what is seen in the image or stated in the notes. Never guess a value: ask for a number only if that
+        number is printed in the image. Ask which is larger only if the difference is plain to see.
+        Name what to look at by what it is, such as "In the chart of monthly sales, ...". Never write "the image",
+        "the picture", "above" or "below" to point at it.
+        The question must not contain the answer, and must not say what only the image should tell.
+        Each question has exactly one correct answer and three wrong answers that are clearly wrong according to the
+        image, but believable to someone who has not looked. Use things of the same kind from the image.
+        "why" says in one sentence why that wrong answer does not fit. "explanation" says in one or two sentences
+        what in the image makes the correct answer correct. The learner never sees the notes: never write "the notes"
+        or "the text".
+        All four options are about equally long. Do not use "all of the above" or "none of the above".
+        If the image holds nothing to ask about, such as decoration, a logo or a plain photo, give no question.
+        """;
+
+    /// <summary>Words that point at the picture instead of naming what is in it.</summary>
+    [GeneratedRegex(
+        @"\b(the|this) (image|picture|photo|illustration|figure|graphic)\b(?! (of|showing|titled|about|with|comparing)\b)" +
+        @"|\bthis (chart|graph|diagram|table|screenshot|drawing)\b" +
+        @"|\b(image|picture|figure|chart|graph|diagram|table|screenshot|drawing) (above|below)\b" +
+        @"|\b(shown|pictured|depicted|seen) (above|below|here)\b|\b(bilden|figuren) (ovan|nedan)\b|\bden här bilden\b",
+        RegexOptions.IgnoreCase)]
+    private static partial Regex PointsAtImage();
 
     public async Task<List<Question>> GenerateAsync(
         Pack pack, int count, PackProgress progress, Random random,
@@ -207,6 +241,51 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
             keep(i, q, answer);
         }
     }
+
+    /// <summary>Asks for questions on one image, and keeps those that pass the check with the image and do not
+    /// pass it without.</summary>
+    /// <param name="notes">The part of the notes the image stands in.</param>
+    /// <param name="asked">The questions the image already has. It may grow as questions are kept.</param>
+    /// <param name="keep">Told each question as soon as it has passed, so that a cancel loses none.</param>
+    internal async Task WriteForImageAsync(
+        string domain, string topic, string notes, PackImage image, byte[] data, int count,
+        IReadOnlyList<Question> asked, Action<Question> keep, Random random, CancellationToken cancel)
+    {
+        var prompt = new StringBuilder()
+            .AppendLine($"Write {count} questions about the image, for the topic \"{topic}\" ({domain}).")
+            .AppendLine("Each question asks about something else.")
+            .AppendLine().AppendLine("Notes around the image:").AppendLine(notes);
+        if (asked.Count > 0)
+        {
+            prompt.AppendLine().AppendLine("Already asked about this image. Ask about other things than these:");
+            foreach (var q in asked)
+                prompt.AppendLine($"- {q.Text} -> {q.Options.FirstOrDefault(o => o.Correct)?.Text}");
+        }
+
+        var reply = await model.CompleteAsync(
+            ImageWriterRules, prompt.ToString(), ImageSchema, 0.8, [data], writtenBy, cancel);
+        var left = count;
+        foreach (var d in (Read<Drafts>(reply)?.Questions ?? []).OfType<Draft>())
+        {
+            if (left == 0) break;
+            if (ToQuestion(d, domain, topic, "") is not { } q || PointsAtImage().IsMatch(q.Text) || StandsOut(q))
+                continue;
+            var answer = q.Options[0].Text;
+            // One image seldom has two things to ask with the same answer: it is the same question in other words.
+            if (asked.Any(a => a.Options.Any(o => o.Correct && Core(o.Text, domain) == Core(answer, domain))))
+                continue;
+            var description = Holds(image.Description, answer) ? PlainDescription : image.Description;
+            q = q with { Images = [image with { Description = description }] };
+            if (Duplicates.IsDuplicate(q, asked)) continue;
+            if (await AnswerCheck.CheckImageAsync(q, notes, data, model, writtenBy, random, cancel) != CheckResult.Kept)
+                continue;
+            keep(q);
+            left--;
+        }
+    }
+
+    private static bool Holds(string text, string answer) =>
+        $" {Duplicates.Plain(text)} ".Contains($" {Duplicates.Plain(answer)} ");
 
     private static bool IsRepeat(Question question, IEnumerable<Question> known)
     {
@@ -373,16 +452,28 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
     [GeneratedRegex(@"\w{4,}")]
     private static partial Regex LongWord();
 
+    /// <summary>The part of a topic's notes that one of its images stands in, with that image marked.</summary>
+    internal static string ImageNotes(Topic topic, string file, int size)
+    {
+        const string mark = "[This image";
+        var parts = NoteChunker.Split(Notes(topic, file), size);
+        var part = parts.FirstOrDefault(p => p.Contains(mark, StringComparison.Ordinal)) ?? parts.FirstOrDefault() ?? "";
+        // Where it is from says nothing about what it shows.
+        return string.Join('\n', part.Split('\n')
+            .Where(line => !line.StartsWith("Image source: ", StringComparison.Ordinal)));
+    }
+
     /// <summary>The notes and the facts of the questions in the file. Questions a model wrote are left out:
     /// there can be hundreds, and the model would learn from itself.</summary>
-    private static string Notes(Topic topic)
+    private static string Notes(Topic topic, string marked = "")
     {
         // Image lines keep their description only: the model cannot see the picture, and a file name says nothing.
         var notes = new StringBuilder().AppendJoin('\n', topic.Notes.ToString().Split('\n').Select(line =>
         {
             var text = line.TrimEnd();
             return ResearchParser.ImageDescription(text) is { } description
-                ? $"[Image: {description}]{line[text.Length..]}"
+                ? $"[{(marked.Length > 0 && text.Contains(marked, StringComparison.Ordinal) ? "This image" : "Image")}" +
+                    $": {description}]{line[text.Length..]}"
                 : line;
         }));
         foreach (var q in topic.Questions.Where(q => q.WrittenBy.Length == 0 && q.Explanation.Length > 0))
@@ -414,9 +505,28 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
     private static readonly object StatementSchema = SchemaFor(numbered: true, named: false);
     private static readonly object NamedSchema = SchemaFor(numbered: true, named: true);
 
+    // The model says what it reads in the image before it asks about it.
+    private static readonly object ImageSchema = new
+    {
+        type = "object",
+        properties = new Dictionary<string, object>
+        {
+            ["shows"] = Text,
+            ["questions"] = new { type = "array", items = DraftSchema(numbered: false, named: false) },
+        },
+        required = new[] { "shows", "questions" },
+    };
+
     /// <param name="numbered">Whether each question first says which statement it is about.</param>
     /// <param name="named">Whether the name of the thing asked about comes before the question.</param>
-    private static object SchemaFor(bool numbered, bool named)
+    private static object SchemaFor(bool numbered, bool named) => new
+    {
+        type = "object",
+        properties = new { questions = new { type = "array", items = DraftSchema(numbered, named) } },
+        required = new[] { "questions" },
+    };
+
+    private static object DraftSchema(bool numbered, bool named)
     {
         // The model writes the fields in this order.
         var fields = new Dictionary<string, object>();
@@ -437,18 +547,6 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
                 required = new[] { "text", "why" },
             },
         };
-        return new
-        {
-            type = "object",
-            properties = new
-            {
-                questions = new
-                {
-                    type = "array",
-                    items = new { type = "object", properties = fields, required = fields.Keys.ToArray() },
-                },
-            },
-            required = new[] { "questions" },
-        };
+        return new { type = "object", properties = fields, required = fields.Keys.ToArray() };
     }
 }

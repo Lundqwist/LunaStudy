@@ -15,6 +15,8 @@ public enum CheckResult
     QuoteNotFound,
     /// <summary>The first round agreed with the marked answer, the second did not.</summary>
     SecondRoundDiffered,
+    /// <summary>The model chose the marked answer of an image question without the image.</summary>
+    ImageNotNeeded,
 }
 
 /// <summary>
@@ -29,6 +31,13 @@ public static partial class AnswerCheck
     private const string CheckerRules =
         """
         You check exam questions against the notes. Be strict. Use only the notes, not what you know yourself.
+        Every condition in the question has to be met by the answer.
+        """;
+
+    private const string ImageCheckerRules =
+        """
+        You check exam questions about an image against the image and the notes around it. Be strict. Use only what is
+        seen in the image and stated in the notes, not what you know yourself.
         Every condition in the question has to be met by the answer.
         """;
 
@@ -76,6 +85,61 @@ public static partial class AnswerCheck
         return await AskAsync(question.Text, second, notes, model, cancel) == CheckResult.Kept
             ? CheckResult.Kept
             : CheckResult.SecondRoundDiffered;
+    }
+
+    // Looking comes first, as the quote does for text.
+    private static readonly object ImageSchema = new
+    {
+        type = "object",
+        properties = new
+        {
+            seen = new { type = "string" },
+            reason = new { type = "string" },
+            answer = new { type = "integer" },
+        },
+        required = new[] { "seen", "reason", "answer" },
+    };
+
+    /// <summary>The check of a question on an image. The model must give the marked answer twice with the image, in
+    /// two orders, and must not give it from the notes alone, as the question would then not need the image.</summary>
+    internal static async Task<CheckResult> CheckImageAsync(
+        Question question, string notes, byte[] image, ILanguageModel model, string name, Random random,
+        CancellationToken cancel)
+    {
+        if (question.CorrectCount != 1) return CheckResult.WrongAnswer;
+
+        var first = QuestionBank.Shuffle(question.Options, random);
+        if (!await PicksAsync(first, [image])) return CheckResult.WrongAnswer;
+        List<Option> second;
+        do second = QuestionBank.Shuffle(question.Options, random);
+        while (second.Count > 1 && second.FindIndex(o => o.Correct) == first.FindIndex(o => o.Correct));
+        if (!await PicksAsync(second, [image])) return CheckResult.SecondRoundDiffered;
+        return await PicksAsync(second, []) ? CheckResult.ImageNotNeeded : CheckResult.Kept;
+
+        async Task<bool> PicksAsync(List<Option> options, IReadOnlyList<byte[]> images)
+        {
+            var prompt = new StringBuilder("Notes:\n").AppendLine(notes)
+                .AppendLine().AppendLine($"Question: {question.Text}");
+            foreach (var (n, o) in options.Index()) prompt.AppendLine($"  {n + 1}) {o.Text}");
+            prompt.AppendLine().AppendLine(images.Count > 0
+                ? """
+                  First write in "seen" what in the image settles the question, read carefully.
+                  Then give in "reason" one sentence that holds each condition of the question against it.
+                  Then give in "answer" the number of the one correct option. Give 0 if the image cannot be read, if it
+                  does not show the answer, or if none or more than one option is correct.
+                  """
+                : """
+                  The question is about an image that you are not given. Say what the notes alone settle.
+                  First write in "seen" the words of the notes that settle the question, or nothing.
+                  Then give in "reason" one sentence on whether they do.
+                  Then give in "answer" the number of the option that the notes show to be correct. Give 0 if the notes
+                  alone do not settle it. Do not guess.
+                  """);
+            var reply = Read(await model.CompleteAsync(
+                images.Count > 0 ? ImageCheckerRules : CheckerRules, prompt.ToString(), ImageSchema, 0, images, name,
+                cancel));
+            return reply?.Answer is { } answer && answer >= 1 && answer <= options.Count && options[answer - 1].Correct;
+        }
     }
 
     private static async Task<CheckResult> AskAsync(

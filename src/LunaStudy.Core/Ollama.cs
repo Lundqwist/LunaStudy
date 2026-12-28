@@ -40,6 +40,9 @@ public interface ILanguageModel
 
     /// <summary>The model to give images to, or null if there is none that can see them.</summary>
     Task<string?> ImageModelAsync(CancellationToken cancel) => Task.FromResult<string?>(null);
+
+    /// <summary>Whether it answers at all, so that no model for images is told from no answer.</summary>
+    Task<bool> AnswersAsync(CancellationToken cancel) => Task.FromResult(true);
 }
 
 /// <summary>Talks to Ollama on this computer, so the notes and questions given to it stay there.</summary>
@@ -82,6 +85,8 @@ public sealed class OllamaClient(HttpClient http) : ILanguageModel
         bool Sees(string model) => known.GetValueOrDefault(model);
         return models.Contains(Model) && Sees(Model) ? Model : models.FirstOrDefault(Sees);
     }
+
+    public async Task<bool> AnswersAsync(CancellationToken cancel = default) => (await ListAsync(cancel)).Running;
 
     private async Task<bool?> AskSeesAsync(string model, CancellationToken cancel)
     {

@@ -96,6 +96,17 @@ public sealed class QuestionRun(QuestionJobStore store, OllamaClient ollama)
         });
     }
 
+    /// <summary>Runs a finished job again for the images that were not used. Ends at once if there still is no
+    /// model that can see them.</summary>
+    /// <exception cref="IOException">The job could not be saved.</exception>
+    /// <exception cref="UnauthorizedAccessException">The job could not be saved.</exception>
+    public void RunImages(string model)
+    {
+        if (running || Job is null) return;
+        Job.AddImagePass();
+        Run(model);
+    }
+
     /// <summary>Tells the run to stop. What is ready is kept.</summary>
     public void Stop()
     {
