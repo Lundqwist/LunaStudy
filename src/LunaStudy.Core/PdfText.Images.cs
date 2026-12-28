@@ -76,14 +76,16 @@ public static partial class PdfText
         private readonly DocumentImages kept = new();
         private int scans;
 
+        /// <param name="clipped">The page with its shapes cut to what is seen of them, if that could be had.</param>
         /// <param name="start">How many blocks there were before this page.</param>
         /// <param name="text">Whether the page has text.</param>
-        public void Page(Page page, List<Block> blocks, int start, Words words, bool text, CancellationToken stop)
+        public void Page(Page page, Page? clipped, List<Block> blocks, int start, Words words, bool text,
+            CancellationToken stop)
         {
             if (drawing)
                 try
                 {
-                    Figured(page, blocks, start, words, text, stop);
+                    Figured(clipped ?? page, blocks, start, words, text, stop);
                     return;
                 }
                 // The pictures of the page are then taken as they are stored.
@@ -267,8 +269,8 @@ public static partial class PdfText
             catch (OperationCanceledException) { }
             catch (AggregateException) { }
             cancel.ThrowIfCancellationRequested();
+            var late = token.IsCancellationRequested;
 
-            var room = kept.Room;
             lock (results)
                 foreach (var (i, (at, item)) in wanted.Index())
                 {
@@ -281,7 +283,7 @@ public static partial class PdfText
                         if (png.Length == 0) found[at] = item with { Kind = Kind.ToDraw, Image = null };
                         else if (item.Image is null) found[at] = Drawn(item, png, request);
                     }
-                    else if (!done) found[at] = item with { Kind = room > 0 ? Kind.Late : Kind.TooMuch };
+                    else if (!done) found[at] = item with { Kind = late ? Kind.Late : Kind.TooMuch };
                     else if (png is null) found[at] = item with { Kind = Kind.Undrawn };
                     else if (png.Length > 0) found[at] = Drawn(item, png, request);
                 }

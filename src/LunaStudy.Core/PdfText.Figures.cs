@@ -16,10 +16,13 @@ public static partial class PdfText
     private const int MaxShapes = 100_000;
 
     [GeneratedRegex(@"^(Figure|FIGURE|Fig\.?|FIG\.?|Figur|FIGUR|Bild|Diagram|Chart|CHART|Exhibit)\s*"
-        + @"([A-Z][.\-]?)?\d+([.\-–]\d+)*[a-z]?\s*($|[:.|\-—–]|\s[\p{Lu}(])")]
+        + @"([A-Z][.\-]?)?\d+([.\-–]\d+)*[A-Za-z]?\s*($|[:.|\-—–](?!\d)|\s[\p{Lu}(])")]
     private static partial Regex FigureCaption();
 
-    [GeneratedRegex(@"^(Table|TABLE|Tabell)\s*([A-Z][.\-]?)?\d+([.\-–]\d+)*\s*($|[:.|\-—–]|\s[\p{Lu}(])")]
+    [GeneratedRegex(@"^[a-h]\)\s")]
+    private static partial Regex PanelTitle();
+
+    [GeneratedRegex(@"^(Table|TABLE|Tabell)\s*([A-Z][.\-]?)?\d+([.\-–]\d+)*[A-Za-z]?\s*($|[:.|\-—–](?!\d)|\s[\p{Lu}(])")]
     private static partial Regex TableCaption();
 
     /// <param name="Slants">Lines that are neither level nor upright, and curves.</param>
@@ -56,17 +59,62 @@ public static partial class PdfText
         var sheet = new Box(0, page.Width, 0, page.Height);
         var pieces = Pieces(words);
         var shapes = Shapes(page, sheet, stop);
+        // A line across the page sets the header or a section apart. It is part of no figure.
+        var separators = shapes.Where(s => s.Picture is null && s.Box.Height < 2 && s.Box.Width >= 0.5 * sheet.Width
+            && !shapes.Any(o => o != s && o.Box.Gap(s.Box) <= 2)).ToList();
+        shapes.RemoveAll(separators.Contains);
+        // Tabs and bars at the sides of a page would tie all that they pass into one drawing.
+        shapes.RemoveAll(s => s.Picture is null && (s.Box.Right < 0.06 * sheet.Width || s.Box.Left > 0.94 * sheet.Width));
         foreach (var picture in pictures)
             if (picture.Box.Within(sheet) is { } box && box.Width >= 2 && box.Height >= 2)
                 shapes.Add(new Shape(box, Picture: picture));
 
         var captions = Roles(pieces, sheet);
+        // The titles of the panels of a figure, "a) ..." and on, are part of it and not running text.
+        foreach (var title in pieces.Where(p => p.Role is Role.Prose or Role.Heading && PanelTitle().IsMatch(p.Text)
+                     && shapes.Any(s => s.Box.Across(p.Box) > 0 && p.Box.Bottom - s.Box.Top is > -5 and < 40)).ToList())
+        {
+            title.Role = Role.Label;
+            var line = title;
+            foreach (var next in pieces.OrderByDescending(p => p.Box.Bottom))
+                if (next.Role is Role.Prose or Role.Heading && line.Box.Bottom - next.Box.Bottom is > 0 and var step
+                    && step <= 1.7 * next.Size && Math.Abs(next.Box.Left - title.Box.Left) < 20)
+                {
+                    next.Role = Role.Label;
+                    line = next;
+                }
+        }
+        // What stands on such a line at the top of a page is the header.
+        foreach (var line in separators.Where(s => s.Box.Bottom > 0.82 * sheet.Height))
+            foreach (var piece in pieces.Where(p => p.Box.Bottom - line.Box.Top is > -2 and < 14))
+                piece.Role = Role.Margin;
         // A frame around running text, and a coloured box behind it, belong to the text.
         var prose = pieces.Where(p => p.Role == Role.Prose).ToList();
         shapes.RemoveAll(s => s.Picture is null && s.Box.Width >= 100 && s.Box.Height >= 20
             && prose.Count(p => s.Box.Holds(p.Box, 2)) >= 2);
+        // So do a wide coloured ground with words on it, such as the bar of a heading, and the rule down the side
+        // of a box of text.
+        shapes.RemoveAll(s => s.Picture is null && s.Filled && s.Slants == 0 && s.Box.Width >= 0.6 * sheet.Width
+            && pieces.Any(p => s.Box.Holds(p.Box, 4)));
+        shapes.RemoveAll(s => s.Picture is null && s.Box.Width < 6 && s.Box.Height >= 60
+            && prose.Count(p => p.Box.Left - s.Box.Right is > 0 and < 40 && p.Box.Down(s.Box) > 0) >= 2);
 
         var clusters = Clusters(shapes, stop);
+        // Straight lines around several lines of running text frame it. Only the pictures in such a frame are kept.
+        clusters = clusters.SelectMany(c => c.Shapes.Sum(s => s.Slants) == 0 && prose.Count(p => c.Box.Holds(p.Box, 1)) >= 4
+            ? Clusters(c.Shapes.Where(s => s.Picture is not null).ToList(), stop)
+            : [c]).ToList();
+        // What looks like a page header can be the top numbers or words of a figure that reaches that high.
+        foreach (var piece in pieces.Where(p => p.Role == Role.Margin))
+            if (clusters.Any(c => c.Box.Height >= 30 && c.Box.Holds(piece.Box, 12)))
+                piece.Role = Role.Label;
+        // A long title of an axis is a line by itself, set in the middle of what it names.
+        foreach (var piece in prose.Where(p => !prose.Any(o => o != p && Math.Abs(o.Box.Bottom - p.Box.Bottom) < 2.5 * p.Size
+                     && o.Box.Across(p.Box) > 0 || o != p && Math.Abs(o.Box.Left - p.Box.Left) < 2)))
+            if (clusters.Any(c => c.Box.Width >= 0.8 * piece.Box.Width && c.Box.Down(piece.Box) > -3 * piece.Size
+                    && Math.Abs(c.Box.Left + c.Box.Right - piece.Box.Left - piece.Box.Right) < 0.15 * c.Box.Width))
+                piece.Role = Role.Label;
+
         // Lines of running text within a drawing are part of it, such as those in the boxes of a diagram.
         foreach (var piece in prose)
             if (clusters.Any(c => c.Shapes.Count >= 3 && c.Box.Holds(piece.Box, 1) && c.Shapes.Any(s => s.Slants > 0)))
@@ -76,6 +124,7 @@ public static partial class PdfText
             .Concat(turned)
             .ToList();
         var barriers = pieces.Where(p => p.Role != Role.Label).ToList();
+        var tables = pieces.Where(p => p.Role == Role.Caption && TableCaption().IsMatch(p.Text)).Select(p => p.Box).ToList();
         var taken = new HashSet<Cluster>();
         var figures = new List<Figure>();
 
@@ -85,18 +134,37 @@ public static partial class PdfText
             if (Captioned(caption, captions, clusters, taken, loose, barriers, sheet) is { } figure) figures.Add(figure);
         }
 
-        foreach (var cluster in clusters.Where(c => !taken.Contains(c)))
+        // A drawing and its axes can be apart, and meet only with the words between and beside them.
+        var others = clusters.Where(c => !taken.Contains(c) && !figures.Any(f => f.Box.Holds(c.Box, 4)))
+            .Select(c => (c.Shapes, Own: c.Box, Full: Words(c.Shapes, c.Box))).ToList();
+        for (var i = 0; i < others.Count; i++)
+            for (var j = i + 1; j < others.Count; j++)
+            {
+                stop.ThrowIfCancellationRequested();
+                var (a, b) = (others[i], others[j]);
+                if (a.Full.Box.Across(b.Full.Box) < 0 || a.Full.Box.Down(b.Full.Box) < 0) continue;
+                a.Shapes.AddRange(b.Shapes);
+                var own = a.Own.And(b.Own);
+                others[i] = (a.Shapes, own, Words(a.Shapes, own));
+                others.RemoveAt(j);
+                j = i;
+            }
+
+        foreach (var (drawn, own, (box, labels)) in others)
         {
             stop.ThrowIfCancellationRequested();
-            if (figures.Any(f => f.Box.Holds(cluster.Box, 4)) || !LooksLikeFigure(cluster)) continue;
-            var (box, labels) = WithLabels(cluster.Box, loose);
-            var alone = Alone(cluster.Shapes, labels);
+            var alone = Alone(drawn, labels);
             // A banner or an ornament at the edge of the page.
-            if (alone is null && (box.Bottom > 0.92 * sheet.Height || box.Top < 0.08 * sheet.Height
-                    || box.Height < 50 || box.Width < 72 || box.Width > 4 * box.Height && box.Height < 100))
+            if (!LooksLikeFigure(own, box, drawn) || IsTable(box, drawn, loose, tables)
+                || alone is null && (own.Bottom > 0.92 * sheet.Height || own.Top < 0.08 * sheet.Height))
                 continue;
-            figures.Add(new Figure(box, "", alone, Look(cluster.Shapes)));
+            figures.Add(new Figure(box, "", alone, Look(drawn)));
         }
+
+        // What is around a picture is seldom part of it, unlike what stands on it.
+        (Box Box, int Labels) Words(List<Shape> shapes, Box box) => shapes.All(s => s.Picture is not null)
+            ? (box, loose.Count(l => l.Box.Overlap(box) > 0.5 * l.Box.Area))
+            : WithLabels(box, loose);
 
         // Those that lie over each other are drawn as one.
         for (var i = 0; i < figures.Count; i++)
@@ -157,13 +225,27 @@ public static partial class PdfText
         var body = sizes.Count > 0 ? sizes[sizes.Count / 2].Size : 10;
 
         foreach (var piece in pieces)
-            if (piece.Size >= 0.85 * body
+            // Points of a graph can be letters of a font, which no running text is made of.
+            if (piece.Size >= 0.85 * body && piece.Text.Count(char.IsLetter) >= 2 * piece.Words
                 && (piece.Words >= 6 && piece.Box.Width >= Math.Max(150, 0.25 * sheet.Width)
                     || piece.Words >= 4 && piece.Box.Width >= 0.55 * sheet.Width))
                 piece.Role = Role.Prose;
 
-        // The first and last lines of a paragraph are shorter than the others. From the top down.
         var ordered = pieces.OrderByDescending(p => p.Box.Bottom).ToList();
+
+        // Narrow running text, such as that which goes around a picture: several lines with the same edge.
+        foreach (var first in ordered.Where(p => p.Words >= 3))
+        {
+            var lines = new List<Piece> { first };
+            while (ordered.FirstOrDefault(p => p.Words >= 3 && p.Box.Width >= 60 && Follows(lines[^1], p)
+                       && (Math.Abs(p.Box.Left - first.Box.Left) < 2 || Math.Abs(p.Box.Right - first.Box.Right) < 2)) is { } next)
+                lines.Add(next);
+            if (lines.Count >= 4)
+                foreach (var line in lines.Where(l => l.Text.Count(char.IsLetter) >= 2 * l.Words))
+                    line.Role = Role.Prose;
+        }
+
+        // The first and last lines of a paragraph are shorter than the others. From the top down.
         for (var i = 0; i < ordered.Count; i++)
         {
             var piece = ordered[i];
@@ -236,7 +318,9 @@ public static partial class PdfText
                 {
                     if (command is PdfSubpath.Line line)
                     {
-                        if (Math.Abs(line.To.X - line.From.X) > 0.5 && Math.Abs(line.To.Y - line.From.Y) > 0.5) lines++;
+                        // Cut to what is seen, a curve is many short lines, which in a small dot are very short.
+                        var least = Math.Min(0.5, 0.03 * Math.Max(box.Width, box.Height));
+                        if (Math.Abs(line.To.X - line.From.X) > least && Math.Abs(line.To.Y - line.From.Y) > least) lines++;
                     }
                     else if (command is PdfSubpath.CubicBezierCurve or PdfSubpath.QuadraticBezierCurve) curves++;
                 }
@@ -244,7 +328,7 @@ public static partial class PdfText
                 if (!path.IsStroked && Math.Min(box.Width, box.Height) < 2) (lines, curves) = (0, 0);
                 var small = Math.Max(box.Width, box.Height) < 15;
                 shapes.Add(new Shape(box, lines + curves, path.IsFilled,
-                    Dot: small && curves > 0, Arrow: small && path.IsFilled && lines is > 0 and <= 4 && curves <= 2));
+                    Dot: small && (curves > 0 || lines >= 6), Arrow: small && path.IsFilled && lines is > 0 and <= 4 && curves <= 2));
             }
         }
         return shapes;
@@ -290,20 +374,33 @@ public static partial class PdfText
 
     /// <summary>Whether a drawing without a caption is a figure. Tables, rules, underlines and frames are straight
     /// across or down.</summary>
-    private static bool LooksLikeFigure(Cluster cluster)
+    /// <summary>Whether what looks like a drawing is the shading and rules of a table: named as one, or full of rows
+    /// of words.</summary>
+    private static bool IsTable(Box box, List<Shape> shapes, List<(Box Box, double Size)> loose, List<Box> tables) =>
+        shapes.All(s => s.Picture is null) && shapes.Sum(s => s.Slants) < 10
+        && (tables.Any(t => t.Across(box) > 0 && t.Bottom - box.Top is > -20 and < 60)
+            || loose.Where(l => box.Holds(l.Box, 1)).GroupBy(l => Math.Round(l.Box.Bottom))
+                .Count(row => row.Count() >= 3) >= 10);
+
+    /// <param name="drawn">What is drawn, without the words.</param>
+    /// <param name="box">With the words.</param>
+    private static bool LooksLikeFigure(Box drawn, Box box, List<Shape> shapes)
     {
-        var (box, shapes) = (cluster.Box, cluster.Shapes);
         if (shapes.Any(s => s.Picture is not null && s.Box.Width >= MinDrawn && s.Box.Height >= MinDrawn)) return true;
-        if (box.Width < 72 || box.Height < 40) return false;
+        if (drawn.Width < 20 || drawn.Height < 20 || box.Width < 50 || box.Height < 40) return false;
+
+        // The marks of an axis. The points of a graph can be letters of a font, so it may be all that is drawn.
+        if (shapes.Count(s => s.Picture is null && Math.Min(s.Box.Width, s.Box.Height) < 1
+                && Math.Max(s.Box.Width, s.Box.Height) is >= 1.5 and <= 8) >= 6)
+            return true;
 
         var rectangles = shapes.Count(s => s.Box.Width >= 20 && s.Box.Height >= 12 && s.Picture is null);
         if (rectangles >= 2 && shapes.Any(s => s.Arrow)) return true;
-        if (box.Width < 100 || box.Height < 50) return false;
         if (shapes.Where(s => !s.Dot).Sum(s => s.Slants) >= 10) return true;
         var dots = shapes.Where(s => s.Dot).ToList();
         if (Distinct(dots, s => s.Box.Left) >= 8 && Distinct(dots, s => s.Box.Bottom) >= 8) return true;
 
-        var bars = shapes.Where(s => s.Filled && s.Slants == 0 && Math.Min(s.Box.Width, s.Box.Height) >= 4).ToList();
+        var bars = shapes.Where(s => s.Filled && s.Slants == 0 && Math.Min(s.Box.Width, s.Box.Height) >= 2.5).ToList();
         return bars.GroupBy(b => Math.Round(b.Box.Bottom)).Any(line => Distinct(line, b => b.Box.Left) >= 4
                    && line.Select(b => Math.Round(b.Box.Height / 3)).Distinct().Count() >= 3
                    && line.All(b => b.Box.Width <= 100))
@@ -354,17 +451,19 @@ public static partial class PdfText
         }
 
         var free = clusters.Where(c => !taken.Contains(c)).ToList();
-        var above = Band(true);
-        var below = Band(false);
+        // Short rules, such as those under the letters of a caption, are no figure.
+        var above = Band(true) is var up && up.Any(Big) ? up : [];
+        var below = Band(false) is var down && down.Any(Big) ? down : [];
         var chosen = above.Count > 0 && (below.Count == 0 || Distance(above) <= Distance(below) + 25) ? above : below;
         // A caption in the margin, beside its figure.
         if (chosen.Count == 0)
-            chosen = free.Where(c => c.Box.Down(caption.Box) > 0 && Big(c.Box)).ToList();
+            chosen = free.Where(c => c.Box.Down(caption.Box) > 0 && Big(c)).ToList();
         if (chosen.Count == 0) return null;
 
         var box = chosen.Select(c => c.Box).Aggregate((a, b) => a.And(b));
-        if (!Big(box)) return null;
         var shapes = chosen.SelectMany(c => c.Shapes).ToList();
+        // Nothing but rules: a table, though it is called a figure.
+        if (shapes.All(s => s.Picture is null && s.Slants == 0 && Math.Min(s.Box.Width, s.Box.Height) < 2)) return null;
         foreach (var cluster in chosen) taken.Add(cluster);
         var lower = box.Bottom >= caption.Box.Top - 2;
         var upper = box.Top <= caption.Box.Bottom + 2;
@@ -390,9 +489,10 @@ public static partial class PdfText
             }).ToList();
         }
 
-        double Distance(List<Cluster> found) => found.Min(c => Math.Max(0, -c.Box.Down(caption.Box)));
+        double Distance(List<Cluster> found) => found.Where(Big).Min(c => Math.Max(0, -c.Box.Down(caption.Box)));
 
-        static bool Big(Box box) => box.Width >= 40 && box.Height >= 24;
+        // With its words: the points of a graph can be letters of a font, and only the axis drawn.
+        bool Big(Cluster cluster) => WithLabels(cluster.Box, loose).Box is { Width: >= 40, Height: >= 24 };
     }
 
     /// <summary>The part of the page's width that the caption's figure is looked for in.</summary>

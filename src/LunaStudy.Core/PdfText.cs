@@ -95,6 +95,8 @@ public static partial class PdfText
         {
             var blocks = new List<Block>();
             var pages = Open(drawer, data, stop);
+            // For the figures, what is drawn is wanted as it is seen: a shape can be far larger than the part that shows.
+            using var clipped = pages is null ? null : PdfDocument.Open(data, new ParsingOptions { ClipPaths = true });
             var images = new Pictured(name, pages is not null);
             int empty = 0, broken = 0, length = 0, read = 0;
             var pictures = false;
@@ -109,7 +111,7 @@ public static partial class PdfText
                     var words = Page(page, blocks);
                     var found = words.Level.Sum(w => w.Text.Length) + words.Letters;
                     length += found;
-                    images.Page(page, blocks, before, words, found > 0, stop);
+                    images.Page(page, Clipped(clipped, number), blocks, before, words, found > 0, stop);
                     if (found > 0) continue;
                     empty++;
                     pictures |= page.GetImages().Any();
@@ -141,6 +143,19 @@ public static partial class PdfText
                     notes.Count > 0 ? string.Join(" ", notes) : null,
                     pictures && length == 0 ? Pictures : "It has almost no text.", images.Images);
             });
+        }
+    }
+
+    private static Page? Clipped(PdfDocument? document, int number)
+    {
+        try
+        {
+            return document?.GetPage(number);
+        }
+        // What is drawn on the page is then taken as it is.
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return null;
         }
     }
 
