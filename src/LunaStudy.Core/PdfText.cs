@@ -42,6 +42,16 @@ public static partial class PdfText
     {
         public StringBuilder Text { get; } = new(text);
         public bool Table { get; } = table;
+        /// <summary>The last page it is on, and where on that page.</summary>
+        public int Page { get; private set; }
+        public Box? Box { get; private set; }
+
+        public void Cover(int page, Row row)
+        {
+            var box = new Box(row.Words[0].Left, row.Words.Max(w => w.Right), row.Baseline, row.Baseline + 0.7 * row.Size);
+            Box = page == Page && Box is not null ? Box.And(box) : box;
+            Page = page;
+        }
     }
 
     /// <param name="name">The file name.</param>
@@ -63,6 +73,7 @@ public static partial class PdfText
         using (document)
         {
             var blocks = new List<Block>();
+            var images = new Pictured(name);
             int empty = 0, broken = 0, length = 0, read = 0;
             var pictures = false;
             for (var number = 1; number <= document.NumberOfPages && length < MaxText; number++)
@@ -75,6 +86,7 @@ public static partial class PdfText
                     var before = blocks.Count;
                     var found = Page(page, blocks);
                     length += found;
+                    images.Page(page, blocks, before, found > 0, stop);
                     if (found > 0) continue;
                     empty++;
                     pictures |= page.GetImages().Any();
@@ -92,11 +104,11 @@ public static partial class PdfText
             if (broken > 0) notes.Add($"{broken} of {document.NumberOfPages} pages are damaged and were left out.");
             if (read < document.NumberOfPages) notes.Add($"It is very long: only the first {read} pages were read.");
 
-            var text = string.Join("\n\n", blocks.Select(b => DocumentRead.NotHeading(b.Text.ToString()))).Replace("\u00AD", "");
+            var text = images.Text(blocks, read, notes);
             return SourceResult.Of(
                 name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name, name, text,
                 notes.Count > 0 ? string.Join(" ", notes) : null,
-                pictures && length == 0 ? Pictures : "It has almost no text.");
+                pictures && length == 0 ? Pictures : "It has almost no text.", images.Images);
         }
     }
 
@@ -126,7 +138,7 @@ public static partial class PdfText
             .Where(s => s is > 0.8 and < 3).Order().ToList();
         var paragraphStep = Math.Max(1.45, steps.Count > 0 ? steps[steps.Count / 2] * 1.25 : 0);
 
-        foreach (var column in Columns(rows, 0)) Paragraphs(column, paragraphStep, blocks);
+        foreach (var column in Columns(rows, 0)) Paragraphs(column, paragraphStep, blocks, page.Number);
         // Text on its side, such as in a margin.
         if (turned.Count > 0) blocks.Add(new Block(string.Join(' ', turned), false));
         return level.Sum(w => w.Text.Length) + turned.Sum(t => t.Length);
@@ -249,7 +261,7 @@ public static partial class PdfText
     }
 
     /// <summary>Joins the lines of each paragraph, and writes the rows of a table with "|" between the cells.</summary>
-    private static void Paragraphs(List<Row> rows, double paragraphStep, List<Block> blocks)
+    private static void Paragraphs(List<Row> rows, double paragraphStep, List<Block> blocks, int page)
     {
         var cells = rows.Select(Cells).ToList();
         rows = [.. rows];
@@ -270,6 +282,7 @@ public static partial class PdfText
                 var line = $"| {string.Join(" | ", cells[i].Select(c => c.Text))} |";
                 if (i > 0 && table[i - 1]) blocks[^1].Text.Append('\n').Append(line);
                 else blocks.Add(new Block(line, true));
+                blocks[^1].Cover(page, row);
                 joins = false;
                 continue;
             }
@@ -284,6 +297,7 @@ public static partial class PdfText
                 && blocks[^1].Text[^1] is not ('.' or '!' or '?' or ':');
             if (!ListStart().IsMatch(text) && (near || goesOn)) Join(blocks[^1].Text, text);
             else blocks.Add(new Block(text, false));
+            blocks[^1].Cover(page, row);
             joins = true;
         }
     }
