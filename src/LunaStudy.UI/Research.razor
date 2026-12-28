@@ -84,7 +84,7 @@
                     }
                     else if (result.Source is { } text)
                     {
-                        <span>@Characters(text.Text.Length)</span>
+                        <span>@Characters(text.Length)</span>
                         @if (result.Note is not null)
                         {
                             <span class="muted">@result.Note</span>
