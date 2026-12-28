@@ -76,6 +76,12 @@ else
         </div>
     }
 
+    @if (job.LeftOut.Count > 0)
+    {
+        <p>@(job.LeftOut.Count == 1 ? "1 part was" : $"{job.LeftOut.Count} parts were") left out by your choice. The text
+            is in the notes, but no questions were made for it.</p>
+    }
+
     @if (result.Without.Count > 0)
     {
         <p>@result.Without.Count of the @result.Total statements in the notes gave no question@(job.Finished ? "." : " so far.")</p>

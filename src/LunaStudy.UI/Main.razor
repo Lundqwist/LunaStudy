@@ -521,15 +521,15 @@
     }
 
     /// <summary>A job that is waiting is never written over.</summary>
-    private async Task MakeResearchAsync(Pack research)
+    private async Task MakeResearchAsync(ResearchPack research)
     {
         LoadJob();
         if (jobUnread || Run.Job is not null) return;
-        if (await StartJobAsync(research)) Draft.Clear();
+        if (await StartJobAsync(research.Pack, research.LeftOut)) Draft.Clear();
     }
 
     /// <returns>False if no job was started, with the reason in the message.</returns>
-    private async Task<bool> StartJobAsync(Pack research)
+    private async Task<bool> StartJobAsync(Pack research, IReadOnlyList<string>? leftOut = null)
     {
         if (busy) return false;
         busy = true;
@@ -544,7 +544,7 @@
                 return false;
             }
             var model = MakingModel;
-            await Run.StartAsync(research, model);
+            await Run.StartAsync(research, model, leftOut);
             StartRun(model);
             return true;
         }

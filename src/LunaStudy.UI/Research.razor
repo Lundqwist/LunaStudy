@@ -68,6 +68,10 @@
 @if (Draft.Sources.Count > 0)
 {
     <h2 tabindex="-1" @ref="heading">Sources</h2>
+    @if (Draft.Texts.Count > 0)
+    {
+        <p class="muted small">All the text stays in the notes. Parts that are not ticked only get no questions.</p>
+    }
     <ul class="sources">
         @foreach (var source in Draft.Sources)
         {
@@ -93,6 +97,28 @@
                 </div>
                 <button class="quiet" aria-label="@($"Remove {source.Origin}")" disabled="@Locked"
                         @onclick="@(() => Draft.Remove(source))">Remove</button>
+                @if (source.Parts.Count > 0)
+                {
+                    var ticked = source.Parts.Count(p => p.Ticked);
+                    <details>
+                        <summary>@ticked of @source.Parts.Count @(source.Parts.Count == 1 ? "part gets" : "parts get") questions</summary>
+                        <ul class="parts">
+                            @foreach (var part in source.Parts)
+                            {
+                                <li>
+                                    <label>
+                                        <input type="checkbox" disabled="@Locked" @bind="part.Ticked" />
+                                        <span>
+                                            <span>@part.Heading</span>
+                                            <span class="muted small">@Characters(part.Characters)</span>
+                                            <span class="muted small">@part.Start</span>
+                                        </span>
+                                    </label>
+                                </li>
+                            }
+                        </ul>
+                    </details>
+                }
             </li>
         }
     </ul>
@@ -113,13 +139,18 @@
     {
         var characters = Draft.Characters;
         <div class="panel @(Draft.Failed > 0 ? "notice" : "")">
-            <p><strong>@Characters(characters) from @texts @(texts == 1 ? "source" : "sources").</strong></p>
+            <p><strong>@Characters(characters) from @texts @(texts == 1 ? "source" : "sources")@(
+                Draft.Sources.Any(s => s.Parts.Any(p => !p.Ticked)) ? " get questions" : "").</strong></p>
             @if (Draft.Failed > 0)
             {
                 <p class="problem">@Draft.Failed @(Draft.Failed == 1 ? "source" : "sources") failed and will not be part
                     of the research.</p>
             }
-            @switch (ResearchDraft.LengthOf(characters))
+            @if (!Draft.AnyTicked)
+            {
+                <p>No part is ticked, so there is nothing to make questions from.</p>
+            }
+            else switch (ResearchDraft.LengthOf(characters))
             {
                 case TextLength.Short:
                     <p>This may not be enough text for @QuestionJob.Target questions. More text gives more.</p>
@@ -167,7 +198,7 @@
     [Parameter] public bool JobUnread { get; set; }
     [Parameter] public bool Busy { get; set; }
     /// <summary>Starts making questions for the research.</summary>
-    [Parameter] public EventCallback<Pack> OnStart { get; set; }
+    [Parameter] public EventCallback<ResearchPack> OnStart { get; set; }
     [Parameter] public EventCallback OnBack { get; set; }
 
     private CancellationTokenSource? reading;
@@ -182,7 +213,7 @@
 
     private bool Locked => reading is not null || picking || building || Busy;
     private bool CanMake =>
-        Waiting is null && !JobUnread && Draft.Complete && !string.IsNullOrWhiteSpace(Draft.Title);
+        Waiting is null && !JobUnread && Draft.Complete && Draft.AnyTicked && !string.IsNullOrWhiteSpace(Draft.Title);
 
     protected override void OnInitialized() => BackButton.Add(StopOnBack);
 
@@ -254,9 +285,9 @@
         {
             // A replaced pack keeps its way of writing the title, which the progress is saved under.
             var title = ResearchDraft.Replaced(Draft.Title, Packs)?.Title ?? Draft.Title;
-            var texts = Draft.Texts;
-            var pack = await Task.Run(() => ResearchBuilder.Build(title, texts));
-            await OnStart.InvokeAsync(pack);
+            var chosen = Draft.Chosen;
+            var research = await Task.Run(() => ResearchBuilder.BuildChosen(title, chosen));
+            await OnStart.InvokeAsync(research);
         }
         catch (InvalidDataException e)
         {

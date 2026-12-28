@@ -65,7 +65,9 @@ questions. How many there are in the end depends on the text: a short text gives
 2. Add web addresses, one per line, and files, or both.
 3. "Get the text" reads them and lists each with its length. A source that fails is shown with the reason and is left
    out. Nothing is made up in its place.
-4. "Make questions" goes on as described above, from the full text of the sources.
+4. Each source can be opened to choose which of its parts get questions. All the text stays in the notes. Parts
+   under headings such as "References" or "Credits" are not ticked from the start.
+5. "Make questions" goes on as described above, from the ticked parts.
 
 - Web pages: HTML, plain text, Markdown and PDF, up to 10 MB each. Pages that need a login or are built by scripts
   give no text. No links are followed.
