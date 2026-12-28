@@ -74,7 +74,7 @@ public class PdfFigureTests
 
     private static string Body => string.Concat(Filler.Select((line, i) => Text(50, 780 - 14 * i, line)));
 
-    private static byte[] Pdf(string content, string page = "")
+    private static byte[] Pdf(string content, string page = "", string font = "/BaseFont /Helvetica")
     {
         List<string> objects =
         [
@@ -82,7 +82,7 @@ public class PdfFigureTests
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
             $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] {page} /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
             $"<< /Length {content.Length} >>\nstream\n{content}endstream",
-            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            $"<< /Type /Font /Subtype /Type1 {font} >>",
         ];
         var file = new StringBuilder("%PDF-1.5\n");
         var offsets = new List<int>();
@@ -256,5 +256,105 @@ public class PdfFigureTests
 
         Assert.Empty(drawer.Asked);
         Assert.Equal(PdfText.Read("doc.pdf", Pdf(Body)).Source!.Text, result.Source!.Text);
+    }
+
+    [Fact]
+    public void Title_of_an_upright_axis_is_drawn_whole()
+    {
+        // As in files from LaTeX, whose fonts often do not say how tall their letters are.
+        var font = "/BaseFont /Custom /FirstChar 32 /LastChar 126 /Widths [" + string.Join(' ', Enumerable.Repeat(600, 95))
+            + "] /FontDescriptor << /Type /FontDescriptor /FontName /Custom /Flags 32 /FontBBox [0 0 0 0] "
+            + "/ItalicAngle 0 /Ascent 0 /Descent 0 /CapHeight 0 /StemV 80 >>";
+        // Written from below and up, as beside most graphs: the letters stand to the left of where they are set.
+        var content = Body + LineGraph + "BT /F1 10 Tf 0 1 -1 0 130 360 Tm (Amount in tons) Tj ET\n";
+        var drawer = new Drawer();
+
+        Read(Pdf(content, font: font), drawer);
+
+        var part = Assert.Single(drawer.Asked).Part;
+        // Letters of 10 points stand about 7 to the left of x = 130.
+        Assert.True(Holds(part, 123, 380), $"The part starts {part.Left * 595:0} from the left, the letters at 123.");
+    }
+
+    [Fact]
+    public void Page_full_of_lines_across_it_is_looked_through_quickly()
+    {
+        // The time grows with the square: 100 000 lines take half a minute, half of where the whole file is given up.
+        var content = new StringBuilder(Body);
+        for (var i = 0; i < 12_000; i++)
+            content.Append(string.Create(CultureInfo.InvariantCulture, $"0 {i * 0.07:0.###} m 595 {i * 0.07:0.###} l S\n"));
+        var data = Pdf(content.ToString());
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = Read(data, new Drawer());
+
+        Assert.Contains(Filler[^1], result.Source!.Text);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(1.5), $"It took {clock.Elapsed.TotalSeconds:0.0} seconds.");
+    }
+
+    private sealed class Answers(Func<int, byte[]?>? png) : IPdfDrawer
+    {
+        public List<int> Widths { get; } = [];
+
+        public IPdfPages? Open(byte[] data, CancellationToken cancel) =>
+            png is null ? throw new InvalidOperationException("Cannot be drawn.") : new Pages(this, png);
+
+        private sealed class Pages(Answers drawer, Func<int, byte[]?> png) : IPdfPages
+        {
+            public byte[]? Png(int page, PagePart part, int width, CancellationToken cancel)
+            {
+                drawer.Widths.Add(width);
+                return png(width);
+            }
+
+            public void Dispose() { }
+        }
+    }
+
+    [Fact]
+    public void File_that_the_drawer_cannot_open_is_read_as_without_one()
+    {
+        var data = Pdf(Body + LineGraph);
+        var without = PdfText.Read("doc.pdf", data);
+
+        var result = Read(data, new Answers(null));
+
+        Assert.Equal(without.Source!.Text, result.Source!.Text);
+        Assert.Equal(without.Note, result.Note);
+    }
+
+    [Fact]
+    public void Part_that_is_drawn_blank_is_left_out_without_a_word()
+    {
+        var result = Read(Pdf(Body + LineGraph), new Answers(_ => []));
+
+        Assert.Empty(result.Source!.Images);
+        Assert.Null(result.Note);
+    }
+
+    [Fact]
+    public void Too_large_drawing_is_drawn_again_at_half_the_width()
+    {
+        var drawer = new Answers(_ => new byte[PackFile.MaxImageBytes + 1]);
+
+        var result = Read(Pdf(Body + LineGraph), drawer);
+
+        Assert.Equal([drawer.Widths[0], drawer.Widths[0] / 2], drawer.Widths);
+        Assert.Empty(result.Source!.Images);
+        Assert.StartsWith("1 figure could not be drawn and is not included.", result.Note);
+    }
+
+    [Fact]
+    public void Cut_off_file_gives_the_same_with_a_drawer()
+    {
+        var whole = Pdf(Body + LineGraph);
+        foreach (var part in new[] { 1, 2, 4, 9 })
+        {
+            var data = whole[..(whole.Length * part / 10)];
+            var without = PdfText.Read("doc.pdf", data);
+            var result = Read(data, new Drawer());
+
+            Assert.Equal(without.Problem, result.Problem);
+        }
     }
 }
