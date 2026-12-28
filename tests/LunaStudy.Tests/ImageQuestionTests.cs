@@ -199,6 +199,11 @@ public sealed partial class ImageQuestionTests : IDisposable
 
     private static List<Question> Made(Pack finished) => finished.Questions.Where(q => q.Images.Count > 0).ToList();
 
+    private static void ApproveAll(QuestionJob job)
+    {
+        foreach (var question in job.FromImages) job.Approve(question);
+    }
+
     [Fact]
     public async Task An_image_gets_four_questions_and_is_sent_when_writing_and_when_checking()
     {
@@ -226,7 +231,10 @@ public sealed partial class ImageQuestionTests : IDisposable
         Assert.All(model.Calls.Where(c => c.AnswersFreely), c => Assert.DoesNotContain("Right ", c.Prompt));
         Assert.All(model.Calls, c => Assert.DoesNotContain("secret", c.Prompt));
         Assert.Contains("Already asked", model.Writes.Last().Prompt);
-        Assert.All(Made(job.Finish(new Random(1))), q => Assert.Equal(Eyes, q.WrittenBy));
+        ApproveAll(job);
+        var made = Made(job.Finish(new Random(1)));
+        Assert.Equal(4, made.Count);
+        Assert.All(made, q => Assert.Equal(Eyes, q.WrittenBy));
     }
 
     [Fact]
@@ -369,6 +377,7 @@ public sealed partial class ImageQuestionTests : IDisposable
 
         await Run(job, model);
 
+        ApproveAll(job);
         var made = Made(job.Finish(new Random(1)));
         Assert.NotEmpty(made);
         Assert.All(made, q => Assert.Equal("Image", Assert.Single(q.Images).Description));
@@ -501,7 +510,10 @@ public sealed partial class ImageQuestionTests : IDisposable
         await Run(job, new Fake());
 
         Assert.Equal(1, job.ImagesTotal);
-        Assert.All(Made(job.Finish(new Random(1))), q => Assert.Equal("First", q.Topic));
+        ApproveAll(job);
+        var made = Made(job.Finish(new Random(1)));
+        Assert.Equal(4, made.Count);
+        Assert.All(made, q => Assert.Equal("First", q.Topic));
     }
 
     [Fact]
@@ -511,6 +523,7 @@ public sealed partial class ImageQuestionTests : IDisposable
         var job = Store().Start(PackOf(TopicWith("Sales", images)), "test:1b");
         await Run(job, new Fake());
 
+        ApproveAll(job);
         var finished = job.Finish(new Random(1));
         var (_, data) = PackFile.Write(finished);
         var library = new PackLibrary(Path.Combine(root, "built-in"), Path.Combine(root, "packs"));
