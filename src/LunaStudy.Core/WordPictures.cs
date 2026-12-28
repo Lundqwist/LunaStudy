@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 
@@ -6,7 +7,7 @@ namespace LunaStudy.Core;
 
 /// <summary>What a drawing in a Word file shows: its pictures, its alternative text, and the text and numbers of
 /// charts and SmartArt, which are not drawn. Only parts inside the file are read.</summary>
-internal sealed class WordPictures(string origin)
+internal sealed partial class WordPictures(string origin)
 {
     /// <summary>Far more than a readable chart has.</summary>
     private const int MaxSeries = 100, MaxPoints = 2000;
@@ -111,17 +112,23 @@ internal sealed class WordPictures(string origin)
         }
     }
 
+    /// <summary>An address or a file name, which programs put in by themselves and which describes nothing.</summary>
+    [GeneratedRegex(@"^((https?|ftp|file)://\S+|www\.\S+|([a-z]:[\\/]|\\\\).*\.\w{2,4}|[^\s]+\.(png|jpe?g|gif|bmp|tiff?|svg|webp|emf|wmf))$",
+        RegexOptions.IgnoreCase)]
+    private static partial Regex AddressOrFile();
+
     /// <summary>The description, or else the title.</summary>
     private static string Alternative(OpenXmlElement properties) =>
-        OneLine(Value(properties, "descr") is { } description && !string.IsNullOrWhiteSpace(description)
-            ? description
-            : Value(properties, "title") ?? "");
+        Said(Value(properties, "descr")) is { Length: > 0 } description ? description : Said(Value(properties, "title"));
+
+    private static string Said(string? text) =>
+        OneLine(text ?? "") is var line && !AddressOrFile().IsMatch(line) ? line : "";
 
     /// <summary>What is said of one picture among several, or of one in the old way of drawing.</summary>
     private static string OwnText(OpenXmlElement picture)
     {
         if (picture.LocalName == "imagedata")
-            return OneLine(picture.Parent is { } shape ? Value(shape, "alt") ?? "" : "");
+            return Said(picture.Parent is { } shape ? Value(shape, "alt") : null);
         var frame = picture.Ancestors().FirstOrDefault(a => a.LocalName == "pic");
         var properties = frame?.Descendants().FirstOrDefault(d => d.LocalName == "cNvPr");
         return properties is null ? "" : Alternative(properties);
