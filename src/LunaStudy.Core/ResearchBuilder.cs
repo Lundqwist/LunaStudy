@@ -130,7 +130,7 @@ public static partial class ResearchBuilder
                 if (domain.Topics.Count == 0) topic.Notes.Append($"Source: {origin}\n\n");
                 // After the sections are made, so that their places stay as in Parts.
                 topic.Notes.Append(SourceImage.Without(
-                    section.Body, [.. source.Images.Where(i => tooMany.Contains(i.File))]));
+                    section.Body, [.. source.Images.Where(i => tooMany.Contains(i.File))], keepWords: true));
                 domain.Topics.Add(topic);
                 topic.NoQuestions = chosen[area].LeftOut.Contains(part);
             }
@@ -188,8 +188,12 @@ public static partial class ResearchBuilder
                 if (source.Images.FirstOrDefault(image => cut[i].StartsWith(image.SourceLine, StringComparison.Ordinal))
                     is { } image)
                 {
-                    cut[i - 1] += image.SourceLine + "\n";
-                    cut[i] = cut[i][image.SourceLine.Length..];
+                    var length = image.SourceLine.Length;
+                    // With the words of a drawing, which come straight after.
+                    if (cut[i].AsSpan(length).StartsWith("\n" + SourceImage.WordsMark))
+                        length = cut[i].IndexOf('\n', length + 1) is var end && end >= 0 ? end : cut[i].Length;
+                    cut[i - 1] += cut[i][..length] + "\n";
+                    cut[i] = cut[i][length..];
                 }
             var parts = cut.Select(Body).Where(p => p.Length > 0)
                 .Select((body, i) => new Section([$"Part {i + 1}"], body))

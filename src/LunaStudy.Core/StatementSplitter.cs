@@ -126,6 +126,8 @@ public static partial class StatementSplitter
         private bool started;
         /// <summary>Whether there has been an image, so that a line may tell where one is from.</summary>
         private bool pictured;
+        /// <summary>Whether the line of a drawing's words is cut in two by the end of a part.</summary>
+        private bool inWords;
 
         public List<Found> Read(IReadOnlyList<string> parts)
         {
@@ -135,7 +137,12 @@ public static partial class StatementSplitter
                 var split = text.ReplaceLineEndings("\n").Split('\n');
                 // The break that ends a part is not a blank line.
                 var count = split[^1].Length == 0 ? split.Length - 1 : split.Length;
-                lines.AddRange(split.Take(count).Select(line => (number, line.TrimEnd())));
+                var added = split.Take(count).Select(line => (number, line.TrimEnd())).ToList();
+                // The rest of a long line of words from a drawing is no more to ask about than its start.
+                if (inWords && added.Count > 0) added.RemoveAt(0);
+                inWords = split[^1].Length > 0 && (inWords && split.Length == 1
+                    || split[^1].StartsWith(SourceImage.WordsMark, StringComparison.Ordinal));
+                lines.AddRange(added);
             }
             foreach (var (i, (number, line)) in lines.Index())
             {
@@ -181,7 +188,8 @@ public static partial class StatementSplitter
                 heading = title.Groups["text"].Value;
             }
             else if (Nothing().IsMatch(line) || LinkOnly().IsMatch(line) || !started && SourceFile().IsMatch(line)
-                || TableRule().IsMatch(line) || pictured && trimmed.StartsWith("Image source: ", StringComparison.Ordinal))
+                || TableRule().IsMatch(line) || pictured && (trimmed.StartsWith("Image source: ", StringComparison.Ordinal)
+                    || trimmed.StartsWith(SourceImage.WordsMark, StringComparison.Ordinal)))
             {
                 pictured |= Picture().IsMatch(line);
                 EndParagraph();

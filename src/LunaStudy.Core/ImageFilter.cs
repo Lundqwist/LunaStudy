@@ -69,6 +69,11 @@ public static partial class ImageFilter
             described.Length > 0 ? described : NoDescription, origin);
     }
 
+    /// <summary>The whole description on one line, if it is too long to be kept with the image, or null. It then
+    /// goes into the text by the image.</summary>
+    public static string? TooLong(string description) =>
+        ResearchBuilder.OneLine(description) is { Length: > MaxDescription } line ? DocumentRead.NotHeading(line) : null;
+
     /// <summary>A description on one line, and without what would end it in an image line.</summary>
     private static string OneLine(string text)
     {
