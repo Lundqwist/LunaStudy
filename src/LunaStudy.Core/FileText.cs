@@ -13,7 +13,7 @@ public static class FileText
         [".txt"] = Plain,
         [".html"] = (name, data) => Html(name, data, NoImages),
         [".htm"] = (name, data) => Html(name, data, NoImages),
-        [".pdf"] = PdfText.Read,
+        [".pdf"] = (name, data) => PdfText.Read(name, data),
         [".docx"] = WordText.Read,
         // Only to say that it must be saved as .docx first.
         [".doc"] = WordText.Read,
@@ -25,7 +25,10 @@ public static class FileText
     /// <param name="data">The whole file, or nothing if the device could not read it.</param>
     /// <param name="images">The image files picked together with it, by name. Only web pages and Markdown use them.
     /// </param>
-    public static SourceResult Read(string name, byte[] data, IReadOnlyDictionary<string, byte[]>? images = null)
+    /// <param name="drawer">Draws the figures of a PDF, where that can be done.</param>
+    /// <exception cref="OperationCanceledException">It was cancelled.</exception>
+    public static SourceResult Read(string name, byte[] data, IReadOnlyDictionary<string, byte[]>? images = null,
+        IPdfDrawer? drawer = null, CancellationToken cancel = default)
     {
         if (!Readers.TryGetValue(Path.GetExtension(name), out var reader))
             return new SourceResult(name, null, $"This type of file cannot be read. These can: {string.Join(", ", Endings)}.");
@@ -38,10 +41,12 @@ public static class FileText
                     case ".md" or ".markdown": return Markdown(name, data, images);
                     case ".html" or ".htm": return Html(name, data, images);
                 }
+            if (Path.GetExtension(name).Equals(".pdf", StringComparison.OrdinalIgnoreCase))
+                return PdfText.Read(name, data, drawer, cancel);
             return reader(name, data);
         }
         // Whatever is wrong with one file, the others are still to be read.
-        catch (Exception e) when (e is not OutOfMemoryException)
+        catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException))
         {
             return new SourceResult(name, null, "The file could not be read.");
         }

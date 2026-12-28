@@ -16,13 +16,34 @@ public static partial class PdfText
     private const long MaxPixels = 40_000_000;
     /// <summary>Far more than a real page has.</summary>
     private const int MaxImagesOnPage = 2000;
+    /// <summary>Sharp enough to read the small numbers of a graph.</summary>
+    private const int Dpi = 200;
+    private const int MaxPixelSide = 2000;
 
-    private enum Kind { Image, Unreadable, Pieces, TooMuch }
+    private enum Kind { Image, Unreadable, Pieces, TooMuch, ToDraw, Undrawn, Late }
 
     private sealed record Box(double Left, double Right, double Bottom, double Top)
     {
         public double Width => Right - Left;
         public double Height => Top - Bottom;
+        public double Area => Width * Height;
+
+        /// <summary>How much of the width two have in common. Below zero, the distance between them.</summary>
+        public double Across(Box other) => Math.Min(Right, other.Right) - Math.Max(Left, other.Left);
+
+        /// <summary>The same for the height.</summary>
+        public double Down(Box other) => Math.Min(Top, other.Top) - Math.Max(Bottom, other.Bottom);
+
+        public double Gap(Box other) => Math.Max(0, Math.Max(-Across(other), -Down(other)));
+
+        public double Overlap(Box other) => Math.Max(0, Across(other)) * Math.Max(0, Down(other));
+
+        public bool Holds(Box other, double slack) => other.Left >= Left - slack && other.Right <= Right + slack
+            && other.Bottom >= Bottom - slack && other.Top <= Top + slack;
+
+        /// <summary>The part that is within the page, or null if nothing is.</summary>
+        public Box? Within(Box page) => Across(page) < 0 || Down(page) < 0 ? null : new(Math.Max(Left, page.Left),
+            Math.Min(Right, page.Right), Math.Max(Bottom, page.Bottom), Math.Min(Top, page.Top));
 
         public Box And(Box other) => new(Math.Min(Left, other.Left), Math.Max(Right, other.Right),
             Math.Min(Bottom, other.Bottom), Math.Max(Top, other.Top));
@@ -35,9 +56,18 @@ public static partial class PdfText
     private sealed record Picture(Box Box, List<(IPdfImage Image, string Key)> Parts);
 
     /// <param name="After">The block it goes after, or null if it goes before all of them.</param>
-    private sealed record Found(string Key, int Page, Block? After, Kind Kind, SourceImage? Image);
+    private sealed record Found(string Key, int Page, Block? After, Kind Kind, SourceImage? Image)
+    {
+        /// <summary>What is left to draw.</summary>
+        public Request? Draw { get; init; }
+    }
 
-    private sealed class Pictured(string origin)
+    /// <param name="Stored">The page is only this picture, so it is drawn to see that it is not blank, or because it
+    /// cannot be taken as stored.</param>
+    private sealed record Request(PagePart Part, int Width, string Description, bool Stored = false);
+
+    /// <param name="drawing">Whether figures can be drawn.</param>
+    private sealed class Pictured(string origin, bool drawing)
     {
         private readonly List<Found> found = [];
         private readonly Dictionary<string, (Kind Kind, SourceImage? Image)?> seen = new(StringComparer.Ordinal);
@@ -48,8 +78,20 @@ public static partial class PdfText
 
         /// <param name="start">How many blocks there were before this page.</param>
         /// <param name="text">Whether the page has text.</param>
-        public void Page(Page page, List<Block> blocks, int start, bool text, CancellationToken stop)
+        public void Page(Page page, List<Block> blocks, int start, Words words, bool text, CancellationToken stop)
         {
+            if (drawing)
+                try
+                {
+                    Figured(page, blocks, start, words, text, stop);
+                    return;
+                }
+                // The pictures of the page are then taken as they are stored.
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    found.RemoveAll(f => f.Page == page.Number);
+                }
+
             try
             {
                 if (Drawing(page) is { } look) drawings.Add((page.Number, look));
@@ -77,20 +119,204 @@ public static partial class PdfText
                 var box = picture.Box;
                 if (box.Width < MinDrawn || box.Height < MinDrawn) continue;
                 // Text over a picture of the whole page: a scanned page, whose text is what counts.
-                if (text && box.Width * box.Height >= PageCover * page.Width * page.Height)
+                if (text && box.Area >= PageCover * page.Width * page.Height)
                 {
                     scanned = true;
                     continue;
                 }
-                var key = string.Join(' ', picture.Parts.Select(p => p.Key));
-                if (!seen.TryGetValue(key, out var read))
-                    seen[key] = read = picture.Parts.Count > 1 ? (Kind.Pieces, null) : Take(picture.Parts[0].Image, page.Number);
-                if (read is not var (kind, image)) continue;
-                found.Add(new Found(key, page.Number, Place(box, blocks, page.Number, start), kind,
-                    image is null ? null : image with { Description = $"Image from page {page.Number}" }));
+                var captioned = Captioned(box, blocks, page.Number);
+                if (Stored(picture, page.Number, captioned) is not var (key, kind, image)) continue;
+                found.Add(new Found(key, page.Number, Place(box, blocks, page.Number, start), kind, image));
             }
             if (scanned) scans++;
         }
+
+        /// <summary>Whether a paragraph that names a figure stands by the box.</summary>
+        private static bool Captioned(Box box, List<Block> blocks, int page) => blocks.Any(b =>
+            b.Page == page && b.Box is { } text && text.Across(box) > 0 && text.Gap(box) <= 40
+            && FigureCaption().IsMatch(b.Text.ToString()));
+
+        /// <summary>A picture as it is stored, or null if it is too small to say anything.</summary>
+        private (string Key, Kind Kind, SourceImage? Image)? Stored(Picture picture, int page, bool captioned)
+        {
+            var key = string.Join(' ', picture.Parts.Select(p => p.Key));
+            var known = captioned ? key + " captioned" : key;
+            if (!seen.TryGetValue(known, out var read))
+                seen[known] = read = picture.Parts.Count > 1
+                    ? (Kind.Pieces, null)
+                    : Take(picture.Parts[0].Image, page, captioned);
+            if (read is not var (kind, image)) return null;
+            return (key, kind, image is null ? null : image with { Description = $"Image from page {page}" });
+        }
+
+        private void Figured(Page page, List<Block> blocks, int start, Words words, bool text, CancellationToken stop)
+        {
+            List<Picture> pictures;
+            try
+            {
+                pictures = Together(page, stop);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                // They are on the page all the same, so they are drawn with what is drawn around them.
+                pictures = [];
+            }
+
+            var sheet = new Box(0, page.Width, 0, page.Height);
+            var covering = pictures.Sum(p => p.Box.Within(sheet)?.Area ?? 0) >= PageCover * sheet.Area;
+            if (covering && text)
+            {
+                scans++;
+                return;
+            }
+            if (covering)
+            {
+                // A scan without text. Only a blank one is left out.
+                foreach (var picture in pictures)
+                {
+                    stop.ThrowIfCancellationRequested();
+                    if (Stored(picture, page.Number, false) is not var (key, kind, image)) continue;
+                    found.Add(new Found(key, page.Number, Place(picture.Box, blocks, page.Number, start), kind, image)
+                    {
+                        Draw = Ask(page, picture.Box.Within(sheet) ?? sheet, $"Image from page {page.Number}", true),
+                    });
+                }
+                return;
+            }
+
+            foreach (var figure in Figures(page, words.Level, words.Turned, pictures, stop))
+            {
+                var after = Place(figure.Box, blocks, page.Number, start, true);
+                var description = figure.Caption.Length > 0 ? figure.Caption : $"Image from page {page.Number}";
+                if (figure.Alone is { Parts: [var (image, _)] } alone && AsOnPage(page, image))
+                {
+                    var stored = Stored(alone, page.Number, figure.Caption.Length > 0);
+                    // Too small to say anything, unless a caption says that it does.
+                    if (stored is null && figure.Caption.Length == 0) continue;
+                    if (stored is var (key, _, taken) && taken is not null)
+                    {
+                        found.Add(new Found(key, page.Number, after, Kind.Image,
+                            taken with { Description = Described(taken, description) }));
+                        continue;
+                    }
+                }
+                found.Add(new Found(figure.Look, page.Number, after, Kind.ToDraw, null)
+                {
+                    Draw = Ask(page, figure.Box, description),
+                });
+            }
+        }
+
+        private string Described(SourceImage image, string description) =>
+            ImageFilter.Take(image.Bytes, description, origin, true)?.Description ?? image.Description;
+
+        /// <summary>Whether the stored bytes show the picture as the page does.</summary>
+        private static bool AsOnPage(Page page, IPdfImage image)
+        {
+            var corners = image.BoundingBox;
+            return page.Rotation.Value == 0 && image.MaskImage is null && !image.IsImageMask && !Inverted(image)
+                && corners.TopLeft.Y > corners.BottomLeft.Y && corners.BottomRight.X > corners.BottomLeft.X
+                && Math.Abs(corners.TopLeft.X - corners.BottomLeft.X) < 1
+                && image.ColorSpaceDetails?.NumberOfColorComponents is 1 or 3;
+        }
+
+        private static bool Inverted(IPdfImage image) =>
+            image.Decode is { Count: >= 2 } decode && decode[0] > decode[1];
+
+        /// <summary>The part of a page to draw, sharp enough to read small numbers: 200 points to the inch.</summary>
+        private static Request Ask(Page page, Box box, string description, bool stored = false)
+        {
+            var scale = Math.Min(Dpi / 72.0, MaxPixelSide / Math.Max(1, Math.Max(box.Width, box.Height)));
+            var part = new PagePart(box.Left / page.Width, (page.Height - box.Top) / page.Height,
+                box.Width / page.Width, box.Height / page.Height);
+            return new Request(part, Math.Max(1, (int)Math.Round(box.Width * scale)), description, stored);
+        }
+
+        /// <summary>Draws the figures that have been found, for as long as the time allows. The pages are disposed
+        /// of, also when a drawing does not come back.</summary>
+        /// <param name="read">How many pages were read.</param>
+        public void Draw(IPdfPages pages, TimeSpan time, int read, CancellationToken cancel)
+        {
+            // What is on most pages is not shown, so it need not be drawn.
+            var repeated = OnMostPages(read);
+            var wanted = found.Index().Where(f => f.Item.Draw is not null && !repeated.Contains(f.Item.Key)).ToList();
+            var results = new (bool Done, byte[]? Png)[wanted.Count];
+
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            stop.CancelAfter(time);
+            var token = stop.Token;
+            var full = kept.Room;
+            var drawn = Task.Run(() =>
+            {
+                using (pages)
+                    for (var i = 0; i < wanted.Count && !token.IsCancellationRequested; i++)
+                    {
+                        var (page, request) = (wanted[i].Item.Page, wanted[i].Item.Draw!);
+                        // More than can be kept need not be drawn.
+                        if (!request.Stored && full-- <= 0) break;
+                        var png = Png(pages, page, request, token);
+                        if (token.IsCancellationRequested) break;
+                        lock (results) results[i] = (true, png);
+                    }
+            }, CancellationToken.None);
+            try
+            {
+                drawn.Wait(token);
+            }
+            // The time is over, or it is cancelled. A drawing that is stuck is left behind.
+            catch (OperationCanceledException) { }
+            catch (AggregateException) { }
+            cancel.ThrowIfCancellationRequested();
+
+            var room = kept.Room;
+            lock (results)
+                foreach (var (i, (at, item)) in wanted.Index())
+                {
+                    var (done, png) = results[i];
+                    var request = item.Draw!;
+                    if (request.Stored)
+                    {
+                        // Blank, or drawn in place of what could not be taken as stored.
+                        if (!done || png is null) continue;
+                        if (png.Length == 0) found[at] = item with { Kind = Kind.ToDraw, Image = null };
+                        else if (item.Image is null) found[at] = Drawn(item, png, request);
+                    }
+                    else if (!done) found[at] = item with { Kind = room > 0 ? Kind.Late : Kind.TooMuch };
+                    else if (png is null) found[at] = item with { Kind = Kind.Undrawn };
+                    else if (png.Length > 0) found[at] = Drawn(item, png, request);
+                }
+        }
+
+        private static byte[]? Png(IPdfPages pages, int page, Request request, CancellationToken stop)
+        {
+            try
+            {
+                var png = pages.Png(page, request.Part, request.Width, stop);
+                // A very busy figure is drawn again with fewer pixels.
+                return png?.Length > PackFile.MaxImageBytes
+                    ? pages.Png(page, request.Part, request.Width / 2, stop)
+                    : png;
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                return null;
+            }
+        }
+
+        private Found Drawn(Found item, byte[] png, Request request)
+        {
+            // It has been judged to be a figure, so its size does not decide.
+            if (png.Length > PackFile.MaxImageBytes || ImageFilter.Ending(png) is null)
+                return item with { Kind = Kind.Undrawn };
+            var image = new SourceImage($"images/{PackFile.Hash(png).ToLowerInvariant()}.png", png, ImageFilter.NoDescription, origin);
+            image = image with { Description = ImageFilter.Described(request.Description) };
+            return kept.Keep(image) is { } own
+                ? item with { Kind = Kind.Image, Image = own with { Description = image.Description } }
+                : item with { Kind = Kind.TooMuch };
+        }
+
+        private HashSet<string> OnMostPages(int pages) => found.GroupBy(f => f.Key)
+            .Where(g => Repeated(g.Select(f => f.Page), pages)).Select(g => g.Key).ToHashSet();
 
         /// <summary>The images of a page, with strips and tiles as one picture each.</summary>
         private static List<Picture> Together(Page page, CancellationToken stop)
@@ -131,7 +357,7 @@ public static partial class PdfText
         }
 
         /// <summary>What an image gives, or null if it is too small to say anything.</summary>
-        private (Kind, SourceImage?)? Take(IPdfImage image, int page)
+        private (Kind, SourceImage?)? Take(IPdfImage image, int page, bool captioned)
         {
             try
             {
@@ -141,15 +367,21 @@ public static partial class PdfText
                 var raw = image.RawMemory.Span;
                 byte[]? data = null;
                 // A JPEG with four colours, for print, is shown wrongly or not at all.
-                if (raw.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF]) && image.ColorSpaceDetails?.NumberOfColorComponents != 4)
-                    data = raw.ToArray();
+                if (raw.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF]))
+                {
+                    // Nor is one that the page inverts, as it is stored.
+                    if (image.ColorSpaceDetails?.NumberOfColorComponents != 4 && !Inverted(image)) data = raw.ToArray();
+                }
                 else if (image.TryGetPng(out var png)) data = png;
                 if (data is null) return (Kind.Unreadable, null);
                 if (data.Length > PackFile.MaxImageBytes) return (Kind.TooMuch, null);
 
-                if (ImageFilter.Take(data, $"Image from page {page}", origin) is not { } taken)
+                // "Image from page N" says nothing of what it shows, so it has no part in how large it must be.
+                if (ImageFilter.Take(data, "", origin, captioned) is not { } taken)
                     return ImageFilter.Size(data) is null ? (Kind.Unreadable, null) : null;
-                return kept.Keep(taken) is { } own ? (Kind.Image, own) : (Kind.TooMuch, null);
+                return kept.Keep(taken with { Description = $"Image from page {page}" }) is { } own
+                    ? (Kind.Image, own)
+                    : (Kind.TooMuch, null);
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
@@ -161,7 +393,8 @@ public static partial class PdfText
 
         /// <summary>The block a picture goes after: the last one above it, in the reading order. If the text around it
         /// does not say where, it goes after the page.</summary>
-        private static Block? Place(Box box, List<Block> blocks, int page, int start)
+        /// <param name="figure">Whether the box is a figure, whose own words stand in it.</param>
+        private static Block? Place(Box box, List<Block> blocks, int page, int start, bool figure = false)
         {
             var end = blocks.Count > 0 ? blocks[^1] : null;
             int? above = null, below = null;
@@ -170,7 +403,13 @@ public static partial class PdfText
             {
                 if (blocks[i].Page != page || blocks[i].Box is not { } text) continue;
                 if (text.Right <= box.Left || text.Left >= box.Right) continue;
-                if (text.Bottom >= box.Top - 2 && below is null) above = i;
+                if (figure)
+                {
+                    if (text.Overlap(box) > 0.5 * text.Area) continue;
+                    if (text.Bottom + text.Top > box.Bottom + box.Top) above = i;
+                    else below ??= i;
+                }
+                else if (text.Bottom >= box.Top - 2 && below is null) above = i;
                 else if (text.Top <= box.Bottom + 2) below ??= i;
                 else return end;
             }
@@ -186,11 +425,14 @@ public static partial class PdfText
         public string Text(List<Block> blocks, int pages, List<string> notes)
         {
             // What is on most pages belongs to the page, such as the mark of a school.
-            var repeated = found.GroupBy(f => f.Key)
-                .Where(g => Repeated(g.Select(f => f.Page), pages)).Select(g => g.Key).ToHashSet();
+            var repeated = OnMostPages(pages);
             var shown = found.Where(f => !repeated.Contains(f.Key)).ToList();
             var after = shown.Where(f => f.Image is not null).ToLookup(f => f.After, f => DocumentImages.Block(f.Image!));
-            kept.All.RemoveAll(image => !shown.Any(f => f.Image?.File == image.File));
+            // In the order of the document, though those drawn were kept last.
+            var order = shown.Where(f => f.Image is not null).Select(f => f.Image!.File).Distinct().Index()
+                .ToDictionary(f => f.Item, f => f.Index, StringComparer.Ordinal);
+            kept.All.RemoveAll(image => !order.ContainsKey(image.File));
+            kept.All.Sort((a, b) => order[a.File].CompareTo(order[b.File]));
 
             var frequent = drawings.GroupBy(d => d.Look)
                 .Where(g => Repeated(g.Select(d => d.Page), pages)).Select(g => g.Key).ToHashSet();
@@ -207,7 +449,14 @@ public static partial class PdfText
             if (drawn > 0)
                 notes.Add($"About {drawn} {(drawn == 1 ? "page has" : "pages have")} graphs or drawings made of lines, " +
                     "which are not included.");
-            if (drawn > 0 || Of(Kind.Unreadable) > 0 || Of(Kind.Pieces) > 0) notes.Add(DocumentImages.Suggestion);
+            var undrawn = shown.Count(f => f.Kind == Kind.Undrawn);
+            var late = shown.Count(f => f.Kind == Kind.Late);
+            DocumentImages.Tell(notes, undrawn, "figure could not be drawn and is not included.",
+                "figures could not be drawn and are not included.");
+            DocumentImages.Tell(notes, late, "figure is not included: drawing took too long.",
+                "figures are not included: drawing took too long.");
+            if (drawn + undrawn + late > 0 || Of(Kind.Unreadable) > 0 || Of(Kind.Pieces) > 0)
+                notes.Add(DocumentImages.Suggestion);
 
             var parts = after[null].Concat(blocks.SelectMany(block =>
                 after[block].Prepend(DocumentRead.NotHeading(block.Text.ToString()).Replace("\u00AD", ""))));
@@ -228,6 +477,7 @@ public static partial class PdfText
             var strokes = 0;
             Box? area = null;
             var bars = new List<Box>();
+            var dots = new List<Box>();
             foreach (var path in page.Paths)
             {
                 if (path.IsClipping || !path.IsFilled && !path.IsStroked) continue;
@@ -235,7 +485,14 @@ public static partial class PdfText
                 {
                     if (part.GetBoundingRectangle() is not { } bounds) continue;
                     var box = Box.Of(bounds);
-                    if (box.Width < 15 && box.Height < 15) continue;
+                    // The side of a cell of a table, drawn as a thin shape with slanted ends.
+                    if (!path.IsStroked && Math.Min(box.Width, box.Height) < 2) continue;
+                    if (box.Width < 15 && box.Height < 15)
+                    {
+                        if (part.Commands.Any(c => c is PdfSubpath.CubicBezierCurve or PdfSubpath.QuadraticBezierCurve))
+                            dots.Add(box);
+                        continue;
+                    }
                     if (path.IsFilled && part.IsDrawnAsRectangle)
                     {
                         if (box.Width is >= 4 and <= 100 && box.Height >= 4) bars.Add(box);
@@ -259,6 +516,12 @@ public static partial class PdfText
             }
             if (strokes >= 10 && area is { Width: >= 100, Height: >= 50 })
                 return $"{strokes} {Math.Round(area.Left)} {Math.Round(area.Bottom)} {Math.Round(area.Width)} {Math.Round(area.Height)}";
+
+            // The points of a scatter graph are spread both ways, which the bullets of a list are not.
+            if (dots.Select(d => Math.Round(d.Left)).Distinct().Count() >= 8
+                && dots.Select(d => Math.Round(d.Bottom)).Distinct().Count() >= 8
+                && dots.Aggregate((a, b) => a.And(b)) is { Width: >= 100, Height: >= 50 } spread)
+                return $"dots {dots.Count} {Math.Round(spread.Left)} {Math.Round(spread.Bottom)} {Math.Round(spread.Width)} {Math.Round(spread.Height)}";
 
             foreach (var line in bars.GroupBy(b => Math.Round(b.Bottom)))
                 if (line.Select(b => Math.Round(b.Left)).Distinct().Count() >= 4

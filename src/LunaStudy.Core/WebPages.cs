@@ -20,10 +20,13 @@ public sealed partial class WebPages : IDisposable
     private const int ImagesAtOnce = 4;
 
     private readonly HttpClient http;
+    private readonly IPdfDrawer? drawer;
 
     /// <param name="handler">For tests. Redirects are followed here, so it must not follow them itself.</param>
-    public WebPages(HttpMessageHandler? handler = null)
+    /// <param name="drawer">Draws the figures of PDF files, where that can be done.</param>
+    public WebPages(HttpMessageHandler? handler = null, IPdfDrawer? drawer = null)
     {
+        this.drawer = drawer;
         // Not SocketsHttpHandler: the usual one keeps to Android's rules about plain HTTP.
         http = new HttpClient(handler ?? new HttpClientHandler
         {
@@ -168,7 +171,8 @@ public sealed partial class WebPages : IDisposable
             // The page has answered. Reading a long PDF has a time limit of its own.
             timeout.CancelAfter(Timeout.InfiniteTimeSpan);
             var name = Uri.UnescapeDataString(at.Segments[^1]).Trim('/');
-            var result = await Task.Run(() => PdfText.Read(name, data.ToArray()), cancel).WaitAsync(cancel).ConfigureAwait(false);
+            var result = await Task.Run(() => PdfText.Read(name, data.ToArray(), drawer, stop), stop)
+                .WaitAsync(stop).ConfigureAwait(false);
             return result with
             {
                 Origin = origin,
