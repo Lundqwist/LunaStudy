@@ -156,7 +156,7 @@ else
                     : "You have looked at all of them.")</strong>
                     @if (job.Approved + job.Dropped > 0)
                     {
-                        @($"{job.Approved} to be used, {job.Dropped} dropped.")
+                        @($" {job.Approved} to be used, {job.Dropped} dropped.")
                     }</p>
                 <button type="button" disabled="@saving" @ref="lookButton" @onclick="Look">
                     @(job.ToReview > 0 ? "Look through them" : "Look through them again")</button>
