@@ -145,11 +145,14 @@ public static class NoteReader
                 }
                 AddCode(blocks, "", code);
             }
-            else if (images is not null && text.StartsWith("![") && ResearchParser.ImageOf(line) is var (file, description))
+            else if (images is not null && text.StartsWith("![") && ResearchParser.ImageOf(line) is var (file, description)
+                     && (byFile.ContainsKey(file) || !GoesOn(file)))
             {
                 Flush();
                 if (indent == 0) indents.Clear();
-                blocks.Add(new NoteImage(byFile.GetValueOrDefault(file), description));
+                // The same file may be shown again with another description.
+                blocks.Add(new NoteImage(
+                    byFile.TryGetValue(file, out var image) ? image with { Description = description } : null, description));
             }
             else if (HeadingLevel(text) is > 0 and var level)
             {
@@ -165,7 +168,7 @@ public static class NoteReader
                 EndList();
                 blocks.Add(new NoteParagraph([new NoteSpan(text)]));
             }
-            else if (indent == 0 && ResearchParser.TermOf(line) is { } term)
+            else if (indent == 0 && HasTermColon(line) && ResearchParser.TermOf(line) is { } term)
             {
                 EndList();
                 blocks.Add(new NoteTerm(
@@ -213,6 +216,27 @@ public static class NoteReader
         }
         Flush();
         return blocks;
+    }
+
+    /// <summary>Whether what was read as the path of an image is the end of one and more words, as in
+    /// "![A logo](a.png) is shown (see below)".</summary>
+    private static bool GoesOn(string path)
+    {
+        var depth = 0;
+        for (var i = 0; i < path.Length; i++)
+        {
+            if (path[i] == '(') depth++;
+            else if (path[i] == ')' && depth-- == 0) return i + 1 < path.Length && char.IsWhiteSpace(path[i + 1]);
+        }
+        return false;
+    }
+
+    /// <summary>Whether a colon follows the bold words. "- **Never** share keys" is a sentence, not a term.</summary>
+    private static bool HasTermColon(string line)
+    {
+        var start = line.IndexOf("**", StringComparison.Ordinal);
+        var end = start < 0 ? -1 : line.IndexOf("**", start + 2, StringComparison.Ordinal);
+        return end > 0 && (line[end - 1] == ':' || line.AsSpan(end + 2).TrimStart().StartsWith(":"));
     }
 
     private static int Indent(string line)

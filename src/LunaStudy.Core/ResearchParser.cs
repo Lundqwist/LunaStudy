@@ -21,10 +21,6 @@ public static partial class ResearchParser
     [GeneratedRegex(@"^\\+#")]
     private static partial Regex EscapedHash();
 
-    /// <summary>A line that is only an image. A "]" in the description has a backslash before it.</summary>
-    [GeneratedRegex(@"^\s*!\[(?<alt>(?:\\.|[^\\])*?)\]\(\s*(?<path><[^>]*>|.*?)(\s+""[^""]*"")?\s*\)$")]
-    private static partial Regex ImageLine();
-
     [GeneratedRegex(@"\\([\[\]\\])")]
     private static partial Regex EscapedInDescription();
 
@@ -34,27 +30,32 @@ public static partial class ResearchParser
 
     /// <summary>The description of a line that is only an image, or null for any other line.</summary>
     internal static string? ImageDescription(string line) =>
-        ImageLine().Match(line) is { Success: true } image ? Description(image) : null;
+        ImageOf(line)?.Description;
 
-    /// <summary>The file and description of a line that is only an image, or null for any other line.</summary>
-    internal static (string File, string Description)? ImageOf(string line) =>
-        ImageLine().Match(line) is { Success: true } image ? (FileOf(image), Description(image)) : null;
+    /// <summary>The file and description of a line that is only an image, or null for any other line. A "]" in the
+    /// description has a backslash before it, and a title in quotes after the file is left out.</summary>
+    internal static (string File, string Description)? ImageOf(string line)
+    {
+        var text = line.TrimStart();
+        if (!text.StartsWith("![", StringComparison.Ordinal) || text[^1] != ')') return null;
+        var end = 2;
+        while (end + 1 < text.Length && !(text[end] == ']' && text[end + 1] == '(')) end += text[end] == '\\' ? 2 : 1;
+        if (end + 1 >= text.Length) return null;
+
+        var path = text[(end + 2)..^1].TrimEnd();
+        if (path.Length > 1 && path[^1] == '"' && path.LastIndexOf('"', path.Length - 2) is > 0 and var title
+            && char.IsWhiteSpace(path[title - 1]))
+            path = path[..title];
+        path = path.Trim().Trim('<', '>').Trim();
+        while (path.StartsWith("./", StringComparison.Ordinal)) path = path[2..];
+        return (path, EscapedInDescription().Replace(text[2..end], "$1").Trim());
+    }
 
     /// <summary>The term and definition of a term line, or null for any other line.</summary>
     internal static Term? TermOf(string line) =>
         TermLine().Match(line) is { Success: true } term
             ? new Term(term.Groups["term"].Value.Trim(), term.Groups["def"].Value.Trim())
             : null;
-
-    private static string FileOf(Match image)
-    {
-        var file = image.Groups["path"].Value.Trim('<', '>').Trim();
-        while (file.StartsWith("./")) file = file[2..];
-        return file;
-    }
-
-    private static string Description(Match image) =>
-        EscapedInDescription().Replace(image.Groups["alt"].Value, "$1").Trim();
 
     /// <param name="images">Gives the bytes of an image file, or null. Without it no image is found.</param>
     public static Pack Parse(string markdown, string fallbackTitle = DefaultTitle, Func<string, byte[]?>? images = null)
@@ -116,8 +117,7 @@ public static partial class ResearchParser
             }
             else if (draft is not null)
             {
-                var image = ImageLine().Match(line);
-                if (!image.Success) draft.Read(line);
+                if (ImageOf(line) is not { } image) draft.Read(line);
                 else
                 {
                     var (found, problem) = ReadImageLine(image);
@@ -141,8 +141,7 @@ public static partial class ResearchParser
                     for (var b = 0; b < blanks; b++) topic.Notes.AppendLine();
                 blanks = 0;
                 topic.Notes.AppendLine(Unescape(line));
-                var image = ImageLine().Match(line);
-                if (image.Success)
+                if (ImageOf(line) is { } image)
                 {
                     var (found, problem) = ReadImageLine(image);
                     if (found is not null) topic.Images.Add(found);
@@ -163,9 +162,9 @@ public static partial class ResearchParser
 
         static string Unescape(string line) => EscapedHash().IsMatch(line) ? line[1..] : line;
 
-        (PackImage? Image, string Problem) ReadImageLine(Match line)
+        (PackImage? Image, string Problem) ReadImageLine((string File, string Description) line)
         {
-            var file = FileOf(line);
+            var file = line.File;
             if (!checkedFiles.TryGetValue(file, out var result))
                 checkedFiles[file] = result = PackFile.Check(file, pack.ImageSource);
             if (result.Problem is not null)
@@ -174,7 +173,7 @@ public static partial class ResearchParser
                 var name = file.Length > 80 ? file[..80] + "..." : file;
                 return (null, $"the image \"{name}\" {result.Problem}");
             }
-            return (new PackImage(file, Description(line), result.Hash), "");
+            return (new PackImage(file, line.Description, result.Hash), "");
         }
 
         Topic AddTopic(string name)
