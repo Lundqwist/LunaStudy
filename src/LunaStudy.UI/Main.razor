@@ -18,9 +18,19 @@
 </header>
 
 <main class="site-main">
-    @if (message is not null)
+    @if (replacing is { } asked)
     {
-        <div class="panel notice" role="status" tabindex="-1" @ref="notice">@message</div>
+        <div class="panel notice" role="alertdialog" aria-label="Replace research" tabindex="-1" @ref="notice">
+            <p class="lines">@LoadReport.Replacing(asked.Current, asked.File.Pack)</p>
+            <div class="row">
+                <button class="primary" @onclick="Replace">Replace</button>
+                <button class="quiet" @onclick="CancelReplace">Cancel</button>
+            </div>
+        </div>
+    }
+    else if (message is not null)
+    {
+        <div class="panel notice lines" role="status" tabindex="-1" @ref="notice">@message</div>
     }
 
     @if (screen == Screen.Questions)
@@ -29,8 +39,8 @@
     }
     else if (pack is null)
     {
-        <p>No research files were found. Import one to start.</p>
-        <button @onclick="ImportAsync">Import research (.md, .zip)</button>
+        <p>No research files were found. Load one to start.</p>
+        @PreparedFileChoice
     }
     else if (screen == Screen.Home)
     {
@@ -63,6 +73,8 @@
                 <p class="muted small">Only @Questions(poolSize): sessions will be much alike. More questions are needed for real variation.</p>
             }
         </div>
+
+        @PreparedFileChoice
 
         @if (ollamaState == OllamaState.NotFound)
         {
@@ -223,7 +235,6 @@
                 }
             </div>
             <div class="row">
-                <button class="quiet" @onclick="ImportAsync">Import research (.md, .zip)</button>
                 <button class="quiet" @onclick="ResetProgress">@(confirmReset ? "Click again to erase all progress" : "Reset progress")</button>
             </div>
             @foreach (var warning in pack.Warnings)
@@ -365,6 +376,16 @@
 @code {
     private enum Screen { Home, Writing, Quiz, Result, Questions }
 
+    private const string NotLoaded =
+        "The research file could not be loaded. Check that it can be opened and that there is room to save it.";
+
+    private RenderFragment PreparedFileChoice => @<div class="panel">
+        <div class="row">
+            <button disabled="@busy" @onclick="ImportAsync">Use a prepared question file</button>
+        </div>
+        <p class="muted small">A .md or .zip file with questions already made. No Ollama is needed.</p>
+    </div>;
+
     private readonly Random random = new();
     private Screen screen;
     private SaveData data = new();
@@ -381,6 +402,9 @@
     private bool starting;
     private string? message;
     private bool confirmReset;
+
+    /// <summary>A picked file whose title is already here, until the user has answered.</summary>
+    private (Pack Current, PreparedPack File)? replacing;
 
     private Session? session;
     private Question? shown;
@@ -523,6 +547,7 @@
 
     private void StartRun(string model)
     {
+        replacing = null;
         Run.Run(model);
         screen = Screen.Questions;
         Device.KeepScreenAwake(true);
@@ -557,6 +582,7 @@
     private void ShowQuestions()
     {
         message = null;
+        replacing = null;
         confirmThrow = false;
         screen = Screen.Questions;
     }
@@ -621,6 +647,7 @@
     private async Task StartAsync()
     {
         message = null;
+        replacing = null;
         confirmReset = false;
         if (progress.Active is null)
         {
@@ -718,7 +745,7 @@
             showFeedback = false;
             await feedback.FocusAsync();
         }
-        if (showNotice && message is not null)
+        if (showNotice && (message is not null || replacing is not null))
         {
             showNotice = false;
             await notice.FocusAsync();
@@ -754,6 +781,7 @@
     private void Home()
     {
         message = null;
+        replacing = null;
         confirmThrow = false;
         screen = Screen.Home;
     }
@@ -761,7 +789,13 @@
     /// <summary>What the device's back button does here. False on the home screen, which it leaves.</summary>
     private bool GoBack()
     {
-        if (screen == Screen.Home) return false;
+        if (screen == Screen.Home)
+        {
+            if (replacing is null) return false;
+            CancelReplace();
+            StateHasChanged();
+            return true;
+        }
         if (screen == Screen.Writing)
         {
             writing?.Cancel();
@@ -804,6 +838,7 @@
     {
         Change(s => s.Pack = (string)e.Value!);
         message = null;
+        replacing = null;
         LoadPacks(data.Settings.Pack);
     }
 
@@ -814,22 +849,21 @@
         CountPool();
     }
 
+    /// <summary>Picks a research file and loads it, or asks first if its title is already here.</summary>
     private async Task ImportAsync()
     {
+        if (busy) return;
+        busy = true;
         try
         {
             if (await Device.PickResearchAsync() is not { } file) return;
-            var added = Library.Import(file.Name, file.Data);
-            Change(s => s.Pack = added.Title);
-            LoadPacks(added.Title);
-            var found = added.Batteries.Count;
-            var images = added.ImageCount;
-            var skipped = added.SkippedQuestions;
-            var builtIn = QuestionBank.Build(added, random).Count;
-            message = $"Imported \"{added.Title}\": {builtIn} built-in {(builtIn == 1 ? "question" : "questions")}"
-                + (found == 0 ? "" : $", {found} {(found == 1 ? "battery" : "batteries")}")
-                + (images == 0 ? "." : $", {images} {(images == 1 ? "image" : "images")}.")
-                + (skipped == 0 ? "" : $" {skipped} {(skipped == 1 ? "question was" : "questions were")} skipped, see Settings.");
+            message = null;
+            replacing = null;
+            var prepared = Library.Prepare(file.Name, file.Data);
+            // As the library does, a title that differs only in letter case is the same.
+            var current = packs.FirstOrDefault(p => p.Title.Equals(prepared.Pack.Title, StringComparison.OrdinalIgnoreCase));
+            if (current is null) Load(prepared, null);
+            else replacing = (current, prepared);
         }
         catch (InvalidDataException e)
         {
@@ -837,8 +871,47 @@
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            message = "The research file could not be imported. Check that it can be opened and that there is room to save it.";
+            message = NotLoaded;
         }
+        finally
+        {
+            busy = false;
+            showNotice = true;
+        }
+    }
+
+    private void Replace()
+    {
+        if (replacing is not var (current, file)) return;
+        replacing = null;
+        try
+        {
+            Load(file, current);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            message = NotLoaded;
+        }
+        showNotice = true;
+    }
+
+    private void CancelReplace()
+    {
+        replacing = null;
+        message = null;
+    }
+
+    /// <summary>Imports the file, chooses it and says what it holds.</summary>
+    private void Load(PreparedPack file, Pack? replaced)
+    {
+        var added = file.Import();
+        // Progress is saved under the exact title, which may now be written with other letter case.
+        if (replaced is not null && replaced.Title != added.Title && data.Packs.Remove(replaced.Title, out var kept))
+            data.Packs.TryAdd(added.Title, kept);
+        Change(s => s.Pack = added.Title);
+        LoadPacks(added.Title);
+        message = LoadReport.Loaded(added, data.Settings.QuestionsPerSession, CanMakeQuestions,
+            CanMakeQuestions && Run.Job is null && HasNotes);
     }
 
     private void ResetProgress()

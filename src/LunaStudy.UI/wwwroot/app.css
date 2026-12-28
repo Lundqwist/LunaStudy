@@ -73,6 +73,8 @@ a { color: var(--gold); }
 .panel > :first-child { margin-top: 0; }
 .panel > :last-child { margin-bottom: 0; }
 .panel.notice { border-color: var(--gold); }
+/* A message may have several lines. */
+.lines { white-space: pre-line; }
 .panel.good { border-color: var(--right); }
 .panel.bad { border-color: var(--wrong); }
 
