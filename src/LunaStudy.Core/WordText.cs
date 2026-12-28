@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
@@ -9,7 +10,7 @@ namespace LunaStudy.Core;
 /// <summary>The text of a Word file (.docx) as Markdown: headings, paragraphs, lists, tables, footnotes, endnotes,
 /// text boxes, headers and footers. Text deleted with "track changes" is left out. Nothing outside the file is read:
 /// links and other external parts are never followed.</summary>
-public static class WordText
+public static partial class WordText
 {
     private const string Damaged = "It is damaged or is not a Word file.";
     private const int MaxUnpackedBytes = 100 * 1024 * 1024;
@@ -70,6 +71,9 @@ public static class WordText
         return null;
     }
 
+    [GeneratedRegex(@"^[-+−]?\d+([.,]\d+)?$")]
+    private static partial Regex RaisedNumber();
+
     /// <summary>Goes through the elements by name, so that those from newer versions of Word are read too.</summary>
     private sealed class Reader(MainDocumentPart main, CancellationToken stop)
     {
@@ -82,7 +86,9 @@ public static class WordText
         private readonly Dictionary<string, OpenXmlElement> lists =
             ById(main.NumberingDefinitionsPart?.Numbering, "abstractNum", "abstractNumId");
         /// <summary>Where each numbered list has got to, by level.</summary>
-        private readonly Dictionary<string, int[]> counts = [];
+        private readonly Dictionary<string, int?[]> counts = [];
+        /// <summary>The lists begun. One may start its numbers again, though it shares them with an earlier one.</summary>
+        private readonly HashSet<string> begun = [];
         private bool inList;
 
         /// <summary>The paragraphs and tables under an element.</summary>
@@ -123,7 +129,7 @@ public static class WordText
                     Add($"{new string('#', Math.Min(level + 1, 6))} {OneLine(text)}");
                 else if (Marker(paragraph) is { } marker)
                     Add(marker + OneLine(text), list: true);
-                else Add(text);
+                else Add(DocumentRead.NotHeading(text));
             }
             After(line);
         }
@@ -185,7 +191,13 @@ public static class WordText
                     }
                     var line = new Line();
                     Inline(child, line);
-                    if (OneLine(line.Text.ToString()) is { Length: > 0 } text) parts.Add(text);
+                    if (OneLine(line.Text.ToString()) is { Length: > 0 } text)
+                    {
+                        // On one line only the number says something, not the "-" of a list.
+                        var number = Marker(child)?.Trim() ?? "";
+                        if (number.StartsWith('-')) number = number[1..].Trim();
+                        parts.Add(number.Length > 0 ? $"{number} {text}" : text);
+                    }
                     foreach (var box in line.Boxes) Walk(box);
                     found.Footnotes.AddRange(line.Footnotes);
                     found.Endnotes.AddRange(line.Endnotes);
@@ -199,7 +211,15 @@ public static class WordText
             {
                 switch (child.LocalName)
                 {
-                    case "t": line.Text.Append(child.InnerText); break;
+                    case "t": line.Text.Append(WordSymbols.Plain(child.InnerText, FontOf(parent))); break;
+                    case "sym": line.Text.Append(WordSymbols.Named(Value(child, "char"), Value(child, "font"))); break;
+                    case "oMath": line.Text.Append(WordMath.Text(child, line.Text)); break;
+                    // 10 with a raised 6 is not 106.
+                    case "r" when IsRaisedNumber(child) && line.Text.Length > 0
+                            && (char.IsLetterOrDigit(line.Text[^1]) || line.Text[^1] == ')'):
+                        line.Text.Append('^');
+                        Inline(child, line);
+                        break;
                     // Deleted or moved away with "track changes", or the settings of a paragraph or run.
                     case "del" or "moveFrom" or "pPr" or "rPr" or "delText" or "instrText": break;
                     case "tab" or "ptab": line.Text.Append(' '); break;
@@ -212,6 +232,14 @@ public static class WordText
                 }
             }
         }
+
+        private static string? FontOf(OpenXmlElement run) =>
+            Child(Child(run, "rPr"), "rFonts") is { } fonts ? Value(fonts, "ascii") ?? Value(fonts, "hAnsi") : null;
+
+        private static bool IsRaisedNumber(OpenXmlElement run) =>
+            Child(Child(run, "rPr"), "vertAlign") is { } align && Value(align, "val") == "superscript"
+            && RaisedNumber().IsMatch(string.Concat(run.ChildElements.Where(c => c.LocalName is "t" or "noBreakHyphen")
+                .Select(c => c.LocalName == "t" ? c.InnerText : "-")).Trim());
 
         /// <summary>The children that are part of the document: of two ways to say the same thing for different
         /// versions of Word, only one, and no deleted row or moved text.</summary>
@@ -265,15 +293,24 @@ public static class WordText
             var indent = new string(' ', 2 * level);
 
             var shared = numbers.TryGetValue(id, out var list) && Child(list, "abstractNumId") is { } a ? Value(a, "val") : null;
-            var definition = shared is not null && lists.TryGetValue(shared, out var found)
-                ? found.ChildElements.FirstOrDefault(c => c.LocalName == "lvl" && Value(c, "ilvl") == level.ToString())
-                : null;
+            var changed = list?.ChildElements.Where(c => c.LocalName == "lvlOverride").ToList() ?? [];
+            var definition = Child(changed.FirstOrDefault(c => Value(c, "ilvl") == level.ToString()), "lvl")
+                ?? (shared is not null && lists.TryGetValue(shared, out var found)
+                    ? found.ChildElements.FirstOrDefault(c => c.LocalName == "lvl" && Value(c, "ilvl") == level.ToString())
+                    : null);
             var format = Child(definition, "numFmt") is { } f ? Value(f, "val") : null;
             if (format is null or "bullet" or "none") return indent + "- ";
 
-            if (!counts.TryGetValue(shared!, out var count)) counts[shared!] = count = new int[9];
+            shared ??= "";
+            if (!counts.TryGetValue(shared, out var count)) counts[shared] = count = new int?[9];
+            if (begun.Add(id))
+                foreach (var change in changed)
+                    if (Child(change, "startOverride") is { } again && int.TryParse(Value(again, "val"), out var restart)
+                        && int.TryParse(Value(change, "ilvl"), out var at) && at is >= 0 and < 9)
+                        count[at] = restart - 1;
             var first = Child(definition, "start") is { } s && int.TryParse(Value(s, "val"), out var start) ? start : 1;
-            var number = count[level] = count[level] == 0 ? first : count[level] + 1;
+            var number = count[level] + 1 ?? first;
+            count[level] = number;
             Array.Clear(count, level + 1, 8 - level);
             return indent + format switch
             {

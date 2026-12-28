@@ -71,10 +71,6 @@ public static partial class HtmlText
         return articles.Count == 1 && page.Text(articles[0]).Length * 2 >= page.Text(body).Length ? articles[0] : body;
     }
 
-    /// <summary>Text that would be taken for a heading, such as "# of planets".</summary>
-    [GeneratedRegex(@"^#{1,6}(?=\s|$)")]
-    private static partial Regex LikeHeading();
-
     [GeneratedRegex(@"^\s*~+", RegexOptions.Multiline)]
     private static partial Regex Tildes();
 
@@ -477,7 +473,7 @@ public static partial class HtmlText
         {
             if (Inline.Length == 0) return;
             var lines = Inline.ToString().Split(Break).Select(Line).Where(l => l.Length > 0)
-                .Select(l => LikeHeading().Replace(l, @"\$0"));
+                .Select(DocumentRead.NotHeading);
             var text = string.Join("\n", lines);
             Inline.Clear();
             if (text.Length > 0) blocks.Add(text);

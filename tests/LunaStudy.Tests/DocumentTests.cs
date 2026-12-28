@@ -506,6 +506,52 @@ public class DocumentTests
         Assert.DoesNotContain("the value is  90", text);
     }
 
+    [Theory]
+    [InlineData("Symbol", "F0B3", "a ≥ b")]
+    [InlineData("Symbol", "F0A3", "a ≤ b")]
+    [InlineData("Symbol", "F06D", "a μ b")]
+    [InlineData("Symbol", "F0B1", "a ± b")]
+    [InlineData("Wingdings", "F0E0", "a → b")]
+    [InlineData("Webdings", "F061", "a [symbol] b")]
+    [InlineData("Calibri", "2265", "a ≥ b")]
+    public void Word_symbol_is_the_right_one(string font, string number, string expected)
+    {
+        var symbol = $"<w:r><w:sym w:font=\"{font}\" w:char=\"{number}\"/></w:r>";
+        Assert.Contains(expected, Read(Word($"<w:p>{R("a ")}{symbol}{R(" b")}</w:p>")));
+
+        var written = $"<w:r><w:rPr><w:rFonts w:ascii=\"{font}\"/></w:rPr><w:t>&#x{number};</w:t></w:r>";
+        Assert.Contains(expected, Read(Word($"<w:p>{R("a ")}{written}{R(" b")}</w:p>")));
+    }
+
+    [Theory]
+    [InlineData("Give 2", "<m:f><m:num>1</m:num><m:den>2</m:den></m:f>", "Give 2 1/2 now")]
+    [InlineData("x = ", "<m:f><m:num>a+b</m:num><m:den>2</m:den></m:f>", "x = (a+b)/2 now")]
+    [InlineData("E = m", "<m:sSup><m:e>c</m:e><m:sup>2</m:sup></m:sSup>", "E = mc^2 now")]
+    [InlineData("x = ", "<m:rad><m:deg></m:deg><m:e>16</m:e></m:rad>", "x = √(16) now")]
+    [InlineData("s = ", "<m:nary><m:naryPr><m:chr m:val=\"∑\"/></m:naryPr><m:sub>i=1</m:sub><m:sup>n</m:sup><m:e>i</m:e></m:nary>", "s = ∑_(i=1)^n i now")]
+    [InlineData("x = ", "<m:d><m:dPr><m:begChr m:val=\"[\"/><m:endChr m:val=\"]\"/></m:dPr><m:e>5</m:e></m:d>", "x = [5] now")]
+    public void Word_equation_can_be_read_on_one_line(string before, string equation, string expected)
+    {
+        var runs = System.Text.RegularExpressions.Regex.Replace(equation, "(?<=>)[^<>]+(?=<)", "<m:r><m:t>$0</m:t></m:r>");
+        Assert.Contains(expected, Read(Word($"<w:p>{R(before)}<m:oMath>{runs}</m:oMath>{R(" now")}</w:p>")));
+    }
+
+    [Fact]
+    public void Word_raised_number_is_a_power_and_raised_letters_are_not()
+    {
+        string Raised(string text) => $"<w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:t>{text}</w:t></w:r>";
+        var text = Read(Word($"<w:p>{R("about 10")}{Raised("6")}{R(" on the 4")}{Raised("th")}{R(" day")}</w:p>"));
+        Assert.Contains("about 10^6 on the 4th day", text);
+    }
+
+    [Theory]
+    [InlineData("# of planets in the solar system is eight")]
+    public void Word_text_with_a_hash_sign_is_not_a_heading(string line)
+    {
+        var said = StatementSplitter.Split([Read(Word(P(line)))]).SelectMany(s => s);
+        Assert.Contains(said, s => s.Contains(line) && !s.Contains('\\'));
+    }
+
     [Fact]
     public void Word_fraction_does_not_run_its_numbers_together()
     {

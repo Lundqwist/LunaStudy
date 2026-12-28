@@ -92,11 +92,11 @@ public static partial class PdfText
             if (broken > 0) notes.Add($"{broken} of {document.NumberOfPages} pages are damaged and were left out.");
             if (read < document.NumberOfPages) notes.Add($"It is very long: only the first {read} pages were read.");
 
-            var text = string.Join("\n\n", blocks.Select(b => b.Text.ToString())).Replace("\u00AD", "");
+            var text = string.Join("\n\n", blocks.Select(b => DocumentRead.NotHeading(b.Text.ToString()))).Replace("\u00AD", "");
             return SourceResult.Of(
                 name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name, name, text,
                 notes.Count > 0 ? string.Join(" ", notes) : null,
-                pictures ? Pictures : "It has almost no text.");
+                pictures && length == 0 ? Pictures : "It has almost no text.");
         }
     }
 
