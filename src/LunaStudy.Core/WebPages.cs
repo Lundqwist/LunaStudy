@@ -51,7 +51,7 @@ public sealed partial class WebPages : IDisposable
     {
         var found = Parse(addresses);
         var results = new List<SourceResult>();
-        foreach (var (i, (origin, address)) in found.Index())
+        foreach (var (i, (_, origin, address)) in found.Index())
         {
             cancel.ThrowIfCancellationRequested();
             progress?.Report((i + 1, found.Count));
@@ -63,18 +63,24 @@ public sealed partial class WebPages : IDisposable
         return results;
     }
 
+    /// <summary>The addresses of the lines as <see cref="FetchAsync"/> takes them, each page once.</summary>
+    /// <returns>For each, what tells it apart from other pages, and the address.</returns>
+    public static IReadOnlyList<(string Key, string Address)> Addresses(string lines) =>
+        [.. Parse(lines).Select(a => (a.Key, a.Origin))];
+
     /// <summary>Each address once, with no Uri if it cannot be used.</summary>
-    private static List<(string Origin, Uri? Address)> Parse(string addresses)
+    private static List<(string Key, string Origin, Uri? Address)> Parse(string addresses)
     {
-        var found = new List<(string, Uri?)>();
+        var found = new List<(string, string, Uri?)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var line in addresses.Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
             var origin = Scheme().IsMatch(line) ? line : "https://" + line.TrimStart('/');
             var usable = Uri.TryCreate(origin, UriKind.Absolute, out var address) && IsWeb(address) && address.Host.Length > 0;
             // The part after "#" is a place in the page, not another page.
-            if (seen.Add(usable ? address!.GetLeftPart(UriPartial.Query) : line))
-                found.Add(usable ? (origin, address) : (line, null));
+            var key = usable ? address!.GetLeftPart(UriPartial.Query) : line;
+            if (seen.Add(key))
+                found.Add(usable ? (key, origin, address) : (key, line, null));
         }
         return found;
     }

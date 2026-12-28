@@ -173,7 +173,7 @@ public static partial class ResearchBuilder
         return string.Join('\n', lines).Trim('\n');
     }
 
-    private static string OneLine(string text) => string.Join(' ',
+    internal static string OneLine(string text) => string.Join(' ',
         new string([.. text.Select(c => char.IsControl(c) || c == '\uFEFF' ? ' ' : c)])
             .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 

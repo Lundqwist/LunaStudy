@@ -37,7 +37,12 @@ Tests on the questions you have work in every case.
 
 The model writes a question, then answers it without seeing the key; questions where the two disagree
 are thrown away. A small model can still be wrong, so check Microsoft Learn when something looks odd.
-Without Ollama the program uses the questions built from the research files. Nothing leaves your computer.
+Without Ollama the program uses the questions built from the research files.
+
+## Your data
+
+Questions are made on your own computer, and your notes, files and answers stay there. The app goes to the internet
+only to fetch the web pages you ask for, and to open links you click. Those sites see the visit, as with any browser.
 
 ## Making question batteries (needs Ollama)
 
@@ -50,6 +55,22 @@ questions. How many there are in the end depends on the text: a short text gives
 - When it is done, or with what is ready after a stop, "Save" writes a research file with the new questions divided
   into batteries. The same title in LunaStudy gets the new version, and your progress is kept.
 - The result lists the statements that gave no question.
+
+## New research from web pages and files (needs Ollama)
+
+"New research" on the start screen makes questions from your own sources. It is shown when Ollama is ready.
+
+1. Give it a title. A research file with the same title in LunaStudy is replaced when you save.
+2. Add web addresses, one per line, and files, or both.
+3. "Get the text" reads them and lists each with its length. A source that fails is shown with the reason and is left
+   out. Nothing is made up in its place.
+4. "Make questions" goes on as described above, from the full text of the sources.
+
+- Web pages: HTML, plain text, Markdown and PDF, up to 10 MB each. Pages that need a login or are built by scripts
+  give no text. No links are followed.
+- Files: .md, .markdown, .txt, .html, .htm, .pdf and .docx. Scanned pages hold pictures of text, which are not read.
+- Under about 20,000 characters in all, the text may not be enough for 300 questions.
+- Web pages may be protected by copyright. Saved research files hold their text, so keep them for your own studies.
 
 ## Build
 
