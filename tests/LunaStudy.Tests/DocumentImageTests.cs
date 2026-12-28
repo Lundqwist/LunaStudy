@@ -257,6 +257,31 @@ public class DocumentImageTests
         + "xmlns:dgm=\"http://schemas.openxmlformats.org/drawingml/2006/diagram\" "
         + "xmlns:v=\"urn:schemas-microsoft-com:vml\"";
 
+    [Theory]
+    [InlineData("Figure 2. The water cycle")]
+    [InlineData("Figure 2")]
+    public void Word_typed_figure_caption_keeps_the_picture_above_it(string caption)
+    {
+        // Too small to be kept when nothing is said of it.
+        static byte[] File(string under) => Word($"<w:p>{Image("a")}</w:p>{under}",
+            main => Picture(main, "a", Png(150, 150)));
+
+        Assert.Empty(Read(File("")).Source!.Images);
+        Assert.Single(Read(File(P(caption))).Source!.Images);
+    }
+
+    [Theory]
+    [InlineData("http://www.example.invalid/images/spacer.gif")]
+    [InlineData(@"K:\projects\pictures\nature.jpg")]
+    [InlineData("tomcat.png")]
+    public void Word_description_that_is_only_an_address_or_file_name_is_dropped(string description)
+    {
+        var result = Read(Word($"<w:p>{Image("a", description)}</w:p>", main => Picture(main, "a", Png(300, 220))));
+
+        Assert.Single(result.Source!.Images);
+        Assert.DoesNotContain(description, result.Source.Text);
+    }
+
     private static void Fill(OpenXmlPart part, string xml)
     {
         using var stream = part.GetStream(FileMode.Create);

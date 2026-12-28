@@ -108,10 +108,13 @@ public sealed record SourceResult(string Origin, SourceText? Source, string? Pro
     internal SourceResult Asking(IReadOnlySet<string> wanted) => wanted.Count == 0 ? this : this with { Wanted = wanted };
 
     /// <summary>The text as a source, or <paramref name="tooLittle"/> as the problem if there is almost none.</summary>
+    /// <param name="imagesEnough">A file that has images is worth taking with little text, unlike a web page, which
+    /// then likely only asks for a login.</param>
     public static SourceResult Of(
         string name, string origin, string text, string? note = null, string tooLittle = "It has almost no text.",
-        IReadOnlyList<SourceImage>? images = null) =>
-        SourceImage.Without(text, images ?? []).Count(c => !char.IsWhiteSpace(c)) < MinText
+        IReadOnlyList<SourceImage>? images = null, bool imagesEnough = true) =>
+        !(imagesEnough && images is { Count: > 0 })
+            && SourceImage.Without(text, images ?? []).Count(c => !char.IsWhiteSpace(c)) < MinText
             ? new SourceResult(origin, null, tooLittle)
             : new SourceResult(origin, new SourceText(name, origin, text) { Images = images is { Count: > 0 } ? images : [] }, null, note);
 }

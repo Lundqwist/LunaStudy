@@ -83,10 +83,14 @@ images, such as logos and icons, are left out. Each source says what else did no
 
 - "Remove" takes an image out of the research, and its lines out of the notes.
 - For your own .md and .html files, add the image files together with them. Nothing is fetched for a file.
-- At most 100 images from a web page and 300 from a PDF or Word file, 10 MB each, and 100 MB in all.
+- At most 100 images from a web page and 300 from a PDF or Word file, 10 MB each, and 100 MB in all. From a PDF, those
+  that come first are taken.
+- A file with images is taken even if it has almost no text.
+- A picture in a Word file with no description of its own gets that of its figure caption.
 - Graphs and drawings in a PDF are made into images, with their captions. A few can be missed or cut wrongly, and other
   things, such as QR codes, can come along: look through them and remove those you do not want. In scanned pages with
-  text, figures are not found.
+  text, figures are not found. In a PDF where looking for them would take too long, the rest of the pages give their
+  text and stored pictures only.
 - Cannot be taken along: EMF and WMF pictures, and pictures behind a login or put there by scripts. Charts and SmartArt
   in Word files come along only as their text and numbers. To include one of these, save it as an image and add it with
   a .md or .html file that shows it.

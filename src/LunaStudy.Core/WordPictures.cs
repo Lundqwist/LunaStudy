@@ -42,7 +42,9 @@ internal sealed partial class WordPictures(string origin)
     /// <param name="part">The part the element is in, which its references are looked up in.</param>
     /// <param name="shown">False in page headers and footers, whose pictures are decoration.</param>
     /// <param name="captioned">Whether a caption goes with it.</param>
-    public IEnumerable<string> Blocks(OpenXmlElement drawing, OpenXmlPart part, bool shown, bool captioned)
+    /// <param name="caption">The caption, which describes a picture that has no description of its own.</param>
+    public IEnumerable<string> Blocks(OpenXmlElement drawing, OpenXmlPart part, bool shown, bool captioned,
+        string caption = "")
     {
         var blocks = new List<string>();
         var elements = Inside(drawing).ToList();
@@ -65,7 +67,7 @@ internal sealed partial class WordPictures(string origin)
             if (pictures.Count == 1 && alt.Length > 0) own = alt;
             SourceImage? image = null;
             if (!decoration && !ImageFilter.IsDecoration(names))
-                image = Take(picture, part, own, captioned);
+                image = Take(picture, part, own.Length > 0 ? own : caption, captioned);
             if (image is null)
             {
                 if (own.Length > 0) blocks.Add($"[Image: {own}]");

@@ -198,7 +198,7 @@ public sealed partial class WebPages : IDisposable
         var page = new HtmlText.Reading(text);
         var (kept, note) = await ImagesAsync(origin, at, page, stop).ConfigureAwait(false);
         (var title, text) = page.Read(kept.Of);
-        return SourceResult.Of(title.Length > 0 ? title : origin, origin, text, note, tooLittle, kept.All);
+        return SourceResult.Of(title.Length > 0 ? title : origin, origin, text, note, tooLittle, kept.All, false);
     }
 
     /// <summary>All of a page or image, or null if it is larger than the limit.</summary>
