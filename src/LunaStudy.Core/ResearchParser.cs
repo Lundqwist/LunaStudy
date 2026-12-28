@@ -36,6 +36,23 @@ public static partial class ResearchParser
     internal static string? ImageDescription(string line) =>
         ImageLine().Match(line) is { Success: true } image ? Description(image) : null;
 
+    /// <summary>The file and description of a line that is only an image, or null for any other line.</summary>
+    internal static (string File, string Description)? ImageOf(string line) =>
+        ImageLine().Match(line) is { Success: true } image ? (FileOf(image), Description(image)) : null;
+
+    /// <summary>The term and definition of a term line, or null for any other line.</summary>
+    internal static Term? TermOf(string line) =>
+        TermLine().Match(line) is { Success: true } term
+            ? new Term(term.Groups["term"].Value.Trim(), term.Groups["def"].Value.Trim())
+            : null;
+
+    private static string FileOf(Match image)
+    {
+        var file = image.Groups["path"].Value.Trim('<', '>').Trim();
+        while (file.StartsWith("./")) file = file[2..];
+        return file;
+    }
+
     private static string Description(Match image) =>
         EscapedInDescription().Replace(image.Groups["alt"].Value, "$1").Trim();
 
@@ -119,9 +136,7 @@ public static partial class ResearchParser
             else
             {
                 topic ??= AddTopic(domain.Name);
-                var term = TermLine().Match(line);
-                if (term.Success)
-                    topic.Terms.Add(new Term(term.Groups["term"].Value.Trim(), term.Groups["def"].Value.Trim()));
+                if (TermOf(line) is { } term) topic.Terms.Add(term);
                 if (topic.Notes.Length > 0)
                     for (var b = 0; b < blanks; b++) topic.Notes.AppendLine();
                 blanks = 0;
@@ -150,8 +165,7 @@ public static partial class ResearchParser
 
         (PackImage? Image, string Problem) ReadImageLine(Match line)
         {
-            var file = line.Groups["path"].Value.Trim('<', '>').Trim();
-            while (file.StartsWith("./")) file = file[2..];
+            var file = FileOf(line);
             if (!checkedFiles.TryGetValue(file, out var result))
                 checkedFiles[file] = result = PackFile.Check(file, pack.ImageSource);
             if (result.Problem is not null)
