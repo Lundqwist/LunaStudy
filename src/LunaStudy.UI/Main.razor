@@ -186,6 +186,10 @@
             </div>
             <div class="row">
                 <button class="quiet" @onclick="ResetProgress">@(confirmReset ? "Click again to erase all progress" : "Reset progress")</button>
+                @if (canRemove)
+                {
+                    <button class="quiet" disabled="@busy" @onclick="RemoveResearch">@(confirmRemove ? "Click again to remove it and its progress" : "Remove research")</button>
+                }
             </div>
             @foreach (var warning in pack.Warnings)
             {
@@ -416,6 +420,9 @@
     private bool starting;
     private string? message;
     private bool confirmReset;
+    /// <summary>Whether the research was imported. What came with the app cannot be removed.</summary>
+    private bool canRemove;
+    private bool confirmRemove;
 
     /// <summary>A picked file whose title is already here, until the user has answered.</summary>
     private (Pack Current, PreparedPack File)? replacing;
@@ -469,15 +476,21 @@
 
     private void LoadPacks(string wanted)
     {
+        // A first click on one research must not count for another.
+        confirmReset = false;
+        confirmRemove = false;
+        canRemove = false;
         try
         {
             packs = Library.Load();
+            pack = packs.FirstOrDefault(p => p.Title == wanted) ?? packs.FirstOrDefault();
+            canRemove = pack is not null && Library.CanRemove(pack.Title);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             message = "The research files could not be read. Check that LunaStudy may open its folders.";
+            pack = packs.FirstOrDefault(p => p.Title == wanted) ?? packs.FirstOrDefault();
         }
-        pack = packs.FirstOrDefault(p => p.Title == wanted) ?? packs.FirstOrDefault();
         if (pack is null) return;
         batteries = pack.Batteries.Select(b => (b, QuestionBank.FromBattery(pack.Questions, b).Count)).ToList();
         battery = "";
@@ -687,6 +700,7 @@
         message = null;
         replacing = null;
         confirmReset = false;
+        confirmRemove = false;
         if (progress.Active is null)
         {
             var from = battery;
@@ -957,12 +971,42 @@
         if (!confirmReset)
         {
             confirmReset = true;
+            confirmRemove = false;
             return;
         }
         confirmReset = false;
         data.Packs.Remove(pack!.Title);
         progress = data.For(pack);
         Store.Save(data);
+    }
+
+    private void RemoveResearch()
+    {
+        if (busy) return;
+        if (!confirmRemove)
+        {
+            confirmRemove = true;
+            confirmReset = false;
+            return;
+        }
+        confirmRemove = false;
+        replacing = null;
+        var title = pack!.Title;
+        try
+        {
+            Library.Remove(title);
+            data.Packs.Remove(title);
+            LoadPacks("");
+            Change(s => s.Pack = pack?.Title ?? "");
+            message = packs.Any(p => p.Title.Equals(title, StringComparison.OrdinalIgnoreCase))
+                ? $"Your version of \"{title}\" and its progress were removed. The one that came with LunaStudy is still here."
+                : $"\"{title}\" and its progress were removed.";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            message = $"\"{title}\" could not be removed. Check that no other program uses it, and try again.";
+        }
+        showNotice = true;
     }
 
     private Task Open(string url) => Device.OpenLinkAsync(url);

@@ -85,6 +85,7 @@ dotnet publish src/LunaStudy -c Release -r win-x64 --self-contained -o publish
 ```
 
 Progress and imported research are kept in `%APPDATA%\LunaStudy`.
+"Remove research" in the settings removes research you have loaded, with its progress. AZ-900 came with the app and stays.
 
 ## Build for Android
 
