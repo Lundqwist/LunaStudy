@@ -29,7 +29,7 @@ public interface ILanguageModel
     Task<string> CompleteAsync(string system, string prompt, object schema, double temperature, CancellationToken cancel);
 }
 
-/// <summary>Talks to Ollama on this computer. Nothing leaves the machine.</summary>
+/// <summary>Talks to Ollama on this computer, so the notes and questions given to it stay there.</summary>
 public sealed class OllamaClient(HttpClient http) : ILanguageModel
 {
     public const string DownloadUrl = "https://ollama.com/download";
