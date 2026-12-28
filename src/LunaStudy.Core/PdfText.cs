@@ -193,7 +193,7 @@ public static partial class PdfText
             if (word.TextOrientation != TextOrientation.Horizontal)
             {
                 turned.Add(text);
-                sideways.Add((Box.Of(word.BoundingBox), word.Letters.Max(l => l.PointSize)));
+                sideways.Add((Turned(word), word.Letters.Max(l => l.PointSize)));
                 continue;
             }
             var box = word.BoundingBox;
@@ -212,6 +212,28 @@ public static partial class PdfText
         // Text on its side, such as in a margin.
         if (turned.Count > 0) blocks.Add(new Block(string.Join(' ', turned), false));
         return new Words(level, sideways, turned.Sum(t => t.Length));
+    }
+
+    /// <summary>Where a word that is not level stands. Some fonts do not say how tall their letters are, so that it
+    /// has no width when it stands upright: the height is then taken from the size of the letters, from the line
+    /// that they stand on.</summary>
+    private static Box Turned(Word word)
+    {
+        var box = Box.Of(word.BoundingBox);
+        var size = word.Letters.Max(l => l.PointSize);
+        if (size <= 1 || Math.Min(box.Width, box.Height) >= 0.3 * size) return box;
+        foreach (var letter in word.Letters)
+        {
+            var (from, to) = (letter.StartBaseLine, letter.EndBaseLine);
+            var length = Math.Sqrt((to.X - from.X) * (to.X - from.X) + (to.Y - from.Y) * (to.Y - from.Y));
+            if (length <= 0) continue;
+            // Upwards as seen from the letter: a quarter turn from the way it is written.
+            var (x, y) = ((from.Y - to.Y) / length * size, (to.X - from.X) / length * size);
+            foreach (var point in new[] { from, to })
+                box = box.And(new Box(point.X - 0.2 * x, point.X - 0.2 * x, point.Y - 0.2 * y, point.Y - 0.2 * y))
+                    .And(new Box(point.X + 0.75 * x, point.X + 0.75 * x, point.Y + 0.75 * y, point.Y + 0.75 * y));
+        }
+        return box;
     }
 
     /// <summary>Without control characters, and with joined letters such as "fi" as two.</summary>
