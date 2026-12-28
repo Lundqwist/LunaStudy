@@ -374,8 +374,6 @@ public static partial class PdfText
         return clusters;
     }
 
-    /// <summary>Whether a drawing without a caption is a figure. Tables, rules, underlines and frames are straight
-    /// across or down.</summary>
     /// <summary>Whether what looks like a drawing is the shading and rules of a table: named as one, or full of rows
     /// of words.</summary>
     private static bool IsTable(Box box, List<Shape> shapes, List<(Box Box, double Size)> loose, List<Box> tables) =>
@@ -384,6 +382,8 @@ public static partial class PdfText
             || loose.Where(l => box.Holds(l.Box, 1)).GroupBy(l => Math.Round(l.Box.Bottom))
                 .Count(row => row.Count() >= 3) >= 10);
 
+    /// <summary>Whether a drawing without a caption is a figure. Tables, rules, underlines and frames are straight
+    /// across or down.</summary>
     /// <param name="drawn">What is drawn, without the words.</param>
     /// <param name="box">With the words.</param>
     private static bool LooksLikeFigure(Box drawn, Box box, List<Shape> shapes)

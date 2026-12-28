@@ -84,9 +84,12 @@ images, such as logos and icons, are left out. Each source says what else did no
 - "Remove" takes an image out of the research, and its lines out of the notes.
 - For your own .md and .html files, add the image files together with them. Nothing is fetched for a file.
 - At most 100 images from a web page and 300 from a PDF or Word file, 10 MB each, and 100 MB in all.
-- Cannot be taken along: graphs drawn as lines in a PDF, EMF and WMF pictures, pictures behind a login or put there by
-  scripts. Charts and SmartArt in Word files come along only as their text and numbers. To include one of these, save
-  it as an image and add it with a .md or .html file that shows it.
+- Graphs and drawings in a PDF are made into images, with their captions. A few can be missed or cut wrongly, and other
+  things, such as QR codes, can come along: look through them and remove those you do not want. In scanned pages with
+  text, figures are not found.
+- Cannot be taken along: EMF and WMF pictures, and pictures behind a login or put there by scripts. Charts and SmartArt
+  in Word files come along only as their text and numbers. To include one of these, save it as an image and add it with
+  a .md or .html file that shows it.
 
 Questions from images need a model in Ollama that can see images, marked "vision" on ollama.com. The app says before
 the start which model it uses, or that none can: the images then stay in the notes, and only text questions are made.
