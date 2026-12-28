@@ -31,8 +31,9 @@ public static class LoadReport
 
         var total = finished + fromTerms;
         if (total > 0 && total < perSession && !(finished == 0 && ollamaReady))
-            lines.Add($"A session takes {perSession} questions, so only one session can be made from these. "
-                + "Choose fewer questions per session, or use more questions.");
+            lines.Add($"That is fewer than the {perSession} questions of a session. " + (ollamaReady
+                ? "Ollama can write the rest."
+                : "Only one session can be made from them: choose fewer questions per session, or use more questions."));
 
         if (pack.SkippedQuestions > 0)
             lines.Add($"{Count(pack.SkippedQuestions, "question")} {(pack.SkippedQuestions == 1 ? "was" : "were")} skipped.");
