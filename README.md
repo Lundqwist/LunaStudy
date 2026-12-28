@@ -15,7 +15,8 @@ A small study program for Windows and Android for certification exams, starting 
   counted: in total, where a failed session takes nothing away, or in a row, where it sets the count back to 0.
 - Questions can be written fresh for each session by a local model in [Ollama](https://ollama.com/download).
 - A model can also make a large pool of questions once, saved as question batteries to test on.
-- New research is a Markdown file you import, or a zip of it with images: see [docs/FORMAT.md](docs/FORMAT.md).
+- "Use a prepared question file" on the start screen loads new research: a Markdown file, or a zip of it with
+  images, see [docs/FORMAT.md](docs/FORMAT.md). A file with finished questions needs no Ollama.
 - Questions can be based on graphs and pictures. Tap or click one, or press Enter on it, to enlarge it; Esc or
   "Close" goes back.
 
