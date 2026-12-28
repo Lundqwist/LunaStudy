@@ -1,0 +1,475 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using AngleSharp.Dom;
+using AngleSharp.Html.Parser;
+
+namespace LunaStudy.Core;
+
+/// <summary>
+/// The readable text of an HTML page, as Markdown. Only what clearly is not content is left out: nothing is judged
+/// by how important it looks. Nothing on the page is run or loaded.
+/// </summary>
+public static partial class HtmlText
+{
+    /// <summary>Deeper down than this, only the text is taken, so that a strange page cannot end the app.</summary>
+    private const int MaxDepth = 200;
+    /// <summary>No real table has a cell that covers more than this many rows or columns.</summary>
+    private const int MaxSpan = 100;
+    /// <summary>Stands for a line break until the text around it has been tidied.</summary>
+    private const char Break = '\u0001';
+
+    private const string Footnotes = "[class*=footnote i], [id*=footnote i], [role=doc-footnotes], [role=doc-endnotes]";
+
+    private static readonly HashSet<string> NotContent =
+    [
+        "script", "style", "noscript", "template", "nav", "iframe", "input", "select", "textarea", "datalist",
+    ];
+
+    /// <summary>The classes of the menus that Wikipedia and other such wikis put inside the article: links for
+    /// editing a section, the other languages, the boxes of links to other articles, and the categories.</summary>
+    private static readonly HashSet<string> WikiMenus = ["mw-editsection", "mw-portlet-lang", "navbox", "catlinks", "printfooter"];
+
+    private static readonly HashSet<string> NotContentRoles = ["navigation", "banner", "contentinfo", "search"];
+
+    private static readonly HashSet<string> Blocks =
+    [
+        "address", "article", "aside", "blockquote", "body", "caption", "center", "dd", "details", "dialog", "dir", "div",
+        "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header",
+        "hgroup", "hr", "legend", "li", "main", "menu", "ol", "p", "pre", "section", "summary", "table", "tbody", "td",
+        "tfoot", "th", "thead", "tr", "ul",
+    ];
+
+    [GeneratedRegex(@"[\s\u00a0]+")]
+    private static partial Regex Spaces();
+
+    [GeneratedRegex(@"[\u00ad\u200b\ufeff\u0001]")]
+    private static partial Regex Invisible();
+
+    /// <summary>A number or power that would run into what it is raised above: 10^6 is not 106.</summary>
+    [GeneratedRegex(@"^[-+−]?(\d+([.,]\d+)?|n)$")]
+    private static partial Regex Power();
+
+    public static (string Title, string Text) Read(string html)
+    {
+        var document = new HtmlParser().ParseDocument(html);
+        var title = Line(document.Title ?? "");
+        var page = new Page(document);
+        if (title.Length == 0 && document.QuerySelector("h1") is { } first) title = page.Inline(first);
+        return document.Body is null ? (title, "") : (title, page.Text(Root(page, document)));
+    }
+
+    /// <summary>The only "main", otherwise the only "article", otherwise the whole body.</summary>
+    private static IElement Root(Page page, IDocument document)
+    {
+        var body = document.Body!;
+        var main = document.QuerySelectorAll("main").Where(e => !page.LeftOutAbove(e)).ToList();
+        if (main.Count == 1) return main[0];
+        var articles = document.QuerySelectorAll("article").Where(e => !page.LeftOutAbove(e)).ToList();
+        // An article with less than half of the page's text is a box on the page and not the page.
+        return articles.Count == 1 && page.Text(articles[0]).Length * 2 >= page.Text(body).Length ? articles[0] : body;
+    }
+
+    private static string Line(string text) => Spaces().Replace(Invisible().Replace(text, ""), " ").Trim();
+
+    private sealed class Page
+    {
+        /// <summary>What a button or tab on the page opens. It is content even while it is closed.</summary>
+        private readonly HashSet<string> opened;
+
+        public Page(IDocument document) =>
+            opened = [.. document.QuerySelectorAll("[aria-controls][aria-expanded], [aria-controls][role=tab]")
+                .SelectMany(e => e.GetAttribute("aria-controls")!.Split(' ', StringSplitOptions.RemoveEmptyEntries))];
+
+        public bool LeftOutAbove(IElement element)
+        {
+            for (IElement? e = element; e is not null && e.LocalName is not ("body" or "html"); e = e.ParentElement)
+                if (LeftOut(e)) return true;
+            return false;
+        }
+
+        private bool LeftOut(IElement element)
+        {
+            var name = element.LocalName;
+            if (NotContent.Contains(name) || element.ClassList.Any(WikiMenus.Contains)) return true;
+            if (element.GetAttribute("role") is { } role && NotContentRoles.Contains(role)) return true;
+            // A tab or a closed section is there to be read, hidden or not.
+            if ((element.HasAttribute("hidden") && element.GetAttribute("hidden") != "until-found"
+                    || element.GetAttribute("aria-hidden") == "true")
+                && element.GetAttribute("role") != "tabpanel"
+                && !(element.Id is { Length: > 0 } id && opened.Contains(id)))
+                return true;
+            return name switch
+            {
+                // A footer in a quote says who said it, and one may hold the footnotes.
+                "footer" => element.Closest("blockquote, figure, table") is null
+                    && !element.Matches(Footnotes) && element.QuerySelector(Footnotes) is null,
+                "header" => element.Closest("main, article, section, aside") is null,
+                // Headings, table headers, tabs and folded questions are often buttons.
+                "button" => element.GetAttribute("role") != "tab" && !element.HasAttribute("aria-expanded")
+                    && element.Closest("h1, h2, h3, h4, h5, h6, th, td, dt, summary") is null,
+                _ => false,
+            };
+        }
+
+        /// <summary>The text of an element and all inside it, as Markdown blocks with a blank line between.</summary>
+        public string Text(IElement root)
+        {
+            var blocks = new Writer();
+            Children(root, blocks, 0);
+            return string.Join("\n\n", blocks.Done());
+        }
+
+        /// <summary>The text of an element on one line.</summary>
+        public string Inline(IElement element) => Line(Text(element));
+
+        private void Children(INode node, Writer to, int depth)
+        {
+            foreach (var child in node.ChildNodes) Add(child, to, depth + 1);
+        }
+
+        private List<string> BlocksOf(IElement element, int depth)
+        {
+            var writer = new Writer();
+            Children(element, writer, depth);
+            return writer.Done();
+        }
+
+        private void Add(INode node, Writer to, int depth)
+        {
+            if (node is IText text)
+            {
+                to.Inline.Append(text.Data.Replace(Break, ' ').ReplaceLineEndings(" "));
+                return;
+            }
+            if (node is not IElement element || LeftOut(element)) return;
+            if (depth > MaxDepth)
+            {
+                Flatten(element, to.Inline);
+                return;
+            }
+
+            var name = element.LocalName;
+            switch (name)
+            {
+                case "br":
+                    to.Inline.Append(Break);
+                    return;
+                // Stage 6 wants the address too; this is where images are met.
+                case "img":
+                    if (element.GetAttribute("alt") is { } alt && !string.IsNullOrWhiteSpace(alt))
+                        to.Inline.Append(' ').Append(alt).Append(' ');
+                    return;
+                case "math":
+                    var formula = element.GetAttribute("alttext") is { Length: > 0 } written ? written
+                        : element.QuerySelector("annotation")?.TextContent ?? element.TextContent;
+                    to.Inline.Append(' ').Append(formula.ReplaceLineEndings(" ")).Append(' ');
+                    return;
+                case "sup" when element.QuerySelector("a") is null && Power().IsMatch(element.TextContent.Trim()):
+                    if (to.Inline.Length > 0 && (char.IsLetterOrDigit(to.Inline[^1]) || to.Inline[^1] == ')'))
+                        to.Inline.Append('^');
+                    break;
+                // A footnote's number would run into the word or number before it.
+                case "sup" when element.QuerySelector("a") is not null && element.TextContent.Trim() is var note
+                    && note.Length > 0 && note.All(char.IsAsciiDigit):
+                    to.Inline.Append('[').Append(note).Append(']');
+                    return;
+                // Labels in a drawing stand apart there.
+                case "text" or "title" or "desc":
+                    to.Inline.Append(' ');
+                    Children(element, to, depth);
+                    to.Inline.Append(' ');
+                    return;
+            }
+            if (!Blocks.Contains(name))
+            {
+                Children(element, to, depth);
+                return;
+            }
+
+            to.Flush();
+            switch (name)
+            {
+                case "h1" or "h2" or "h3" or "h4" or "h5" or "h6":
+                    var heading = Line(string.Join(" ", BlocksOf(element, depth))).TrimEnd('¶', ' ');
+                    if (heading.Length > 0) to.Add($"{new string('#', name[1] - '0')} {heading}");
+                    break;
+                case "ul" or "ol" or "menu" or "dir":
+                    List(element, to, depth);
+                    break;
+                case "li":
+                    Item(element, "- ", to, depth);
+                    break;
+                case "dl":
+                    Definitions(element, to, depth);
+                    break;
+                case "table":
+                    Table(element, to, depth);
+                    break;
+                case "pre":
+                    Code(element, to);
+                    break;
+                case "blockquote":
+                    foreach (var block in BlocksOf(element, depth))
+                        to.Add(string.Join("\n", block.Split('\n').Select(line => $"> {line}".TrimEnd())));
+                    break;
+                default:
+                    Children(element, to, depth);
+                    to.Flush();
+                    break;
+            }
+        }
+
+        private void List(IElement list, Writer to, int depth)
+        {
+            var numbered = list.LocalName == "ol";
+            var step = list.HasAttribute("reversed") ? -1 : 1;
+            var number = int.TryParse(list.GetAttribute("start"), out var start) ? start
+                : step < 0 ? list.Children.Count(c => c.LocalName == "li") : 1;
+            // The items of one list are one block, so that those under an item stay under it.
+            var items = new Writer();
+            foreach (var child in list.ChildNodes)
+            {
+                if (child is IElement { LocalName: "li" } item)
+                {
+                    if (LeftOut(item)) continue;
+                    if (int.TryParse(item.GetAttribute("value"), out var value)) number = value;
+                    Item(item, numbered ? $"{number}. " : "- ", items, depth + 1);
+                    number = unchecked(number + step);
+                }
+                // A list straight inside a list belongs to the item before it.
+                else if (child is IElement { LocalName: "ul" or "ol" } inner && !LeftOut(inner))
+                {
+                    var under = new Writer();
+                    List(inner, under, depth + 1);
+                    foreach (var block in under.Done()) items.Add(Indent(block, 2));
+                }
+                else Add(child, items, depth + 1);
+            }
+            var done = items.Done();
+            // Blocks that are not list items, such as whole sections in a list, keep their blank lines.
+            to.Add(string.Join(done.All(IsListLine) ? "\n" : "\n\n", done));
+        }
+
+        private static bool IsListLine(string block) =>
+            !block.Contains("\n\n") && (block.StartsWith("- ") || block.StartsWith("  ")
+                || char.IsAsciiDigit(block.FirstOrDefault()) && block.Contains(". "));
+
+        private void Item(IElement item, string mark, Writer to, int depth)
+        {
+            var blocks = BlocksOf(item, depth);
+            if (blocks.Count == 0) return;
+            // With headings inside it is a part of the page and not a line in a list.
+            if (blocks.Any(b => b.StartsWith('#')))
+            {
+                foreach (var block in blocks) to.Add(block);
+                return;
+            }
+            // No blank lines, which would end the item.
+            var text = string.Join("\n", blocks.SelectMany(b => b.Split('\n')).Where(l => l.Length > 0));
+            to.Add(mark + Indent(text, mark.Length).TrimStart());
+        }
+
+        private static string Indent(string text, int width) =>
+            string.Join("\n", text.Split('\n').Select(line => line.Length == 0 ? line : new string(' ', width) + line));
+
+        /// <summary>Each term with what is said about it, as a list.</summary>
+        private void Definitions(IElement list, Writer to, int depth)
+        {
+            var lines = new List<string>();
+            var terms = new List<string>();
+            var said = new List<List<string>>();
+
+            void End()
+            {
+                if (terms.Count == 0 && said.Count == 0) return;
+                var term = string.Join(", ", terms);
+                if (said is [[var only]] && !only.Contains('\n') && term.Length > 0 && !IsListLine(only))
+                    lines.Add($"- {term.TrimEnd(':')}: {only}");
+                else
+                {
+                    if (term.Length > 0) lines.Add($"- {term.TrimEnd(':')}:");
+                    foreach (var block in said.SelectMany(s => s))
+                    {
+                        var text = string.Join("\n", block.Split('\n').Where(l => l.Length > 0));
+                        lines.Add(Indent(IsListLine(text) ? text : "- " + Indent(text, 2).TrimStart(), term.Length > 0 ? 2 : 0));
+                    }
+                }
+                terms.Clear();
+                said.Clear();
+            }
+
+            void Visit(IElement parent, int level)
+            {
+                foreach (var child in parent.Children)
+                {
+                    if (LeftOut(child)) continue;
+                    if (child.LocalName == "dt")
+                    {
+                        if (said.Count > 0) End();
+                        var term = Line(string.Join(" ", BlocksOf(child, level)));
+                        if (term.Length > 0) terms.Add(term);
+                    }
+                    else if (child.LocalName == "dd")
+                    {
+                        var blocks = BlocksOf(child, level);
+                        if (blocks.Count > 0) said.Add(blocks);
+                    }
+                    else if (child.LocalName == "div" && level < MaxDepth) Visit(child, level + 1);
+                    else
+                    {
+                        var writer = new Writer();
+                        Add(child, writer, level);
+                        var blocks = writer.Done();
+                        if (blocks.Count > 0) said.Add(blocks);
+                    }
+                }
+            }
+
+            Visit(list, depth);
+            End();
+            to.Add(string.Join("\n", lines));
+        }
+
+        private void Table(IElement table, Writer to, int depth)
+        {
+            foreach (var caption in table.Children.Where(c => c.LocalName == "caption")) Add(caption, to, depth + 1);
+            var rows = table.Children.SelectMany(c => c.LocalName == "tr" ? [c]
+                    : c.LocalName is "thead" or "tbody" or "tfoot" && !LeftOut(c) ? c.Children.Where(r => r.LocalName == "tr")
+                    : [])
+                .Where(r => !LeftOut(r))
+                .Select(r => r.Children.Where(c => c.LocalName is "td" or "th" && !LeftOut(c)).ToList())
+                .Where(cells => cells.Count > 0)
+                .ToList();
+
+            // A table that lays out a page is read as the page it is, not squeezed into rows.
+            if (table.GetAttribute("role") == "presentation"
+                || rows.Any(r => r.Any(c => c.QuerySelector("table, pre, h1, h2, h3, h4, h5, h6") is not null))
+                || rows.All(r => r.Count == 1))
+            {
+                foreach (var cell in rows.SelectMany(r => r)) Add(cell, to, depth + 1);
+                return;
+            }
+
+            var lines = new List<string>();
+            // What cells from rows above cover of the next row, by column.
+            var above = new Dictionary<int, (int Rows, string Text)>();
+            for (var i = 0; i < rows.Count; i++)
+            {
+                var row = new List<string>();
+                void FromAbove()
+                {
+                    while (above.TryGetValue(row.Count, out var cell))
+                    {
+                        if (cell.Rows == 1) above.Remove(row.Count);
+                        else above[row.Count] = (cell.Rows - 1, cell.Text);
+                        row.Add(cell.Text);
+                    }
+                }
+                foreach (var cell in rows[i])
+                {
+                    FromAbove();
+                    var text = CellText(cell, depth);
+                    var height = Span(cell, "rowspan");
+                    for (var column = Span(cell, "colspan"); column > 0 && row.Count < 1000; column--)
+                    {
+                        // Said again in each row it covers, so that every row can be read on its own.
+                        if (height > 1) above[row.Count] = (height - 1, text);
+                        row.Add(text);
+                        text = "";
+                    }
+                }
+                FromAbove();
+                if (row.All(c => c.Length == 0)) continue;
+                lines.Add($"| {string.Join(" | ", row)} |");
+                if (lines.Count == 1 && (rows[i].All(c => c.LocalName == "th") || rows[i][0].ParentElement?.ParentElement?.LocalName == "thead"))
+                    lines.Add($"|{string.Concat(Enumerable.Repeat(" --- |", row.Count))}");
+            }
+            to.Add(string.Join("\n", lines));
+        }
+
+        private static int Span(IElement cell, string name) =>
+            int.TryParse(cell.GetAttribute(name), out var span) ? Math.Clamp(span, 1, MaxSpan) : 1;
+
+        private string CellText(IElement cell, int depth)
+        {
+            var lines = BlocksOf(cell, depth + 1).SelectMany(b => b.Split('\n'))
+                .Select(l => l.Trim()).Where(l => l.Length > 0)
+                .Select(l => l.StartsWith("- ") ? l[2..] : l);
+            var text = new StringBuilder();
+            foreach (var line in lines)
+            {
+                if (text.Length > 0) text.Append(text[^1] is '.' or ':' or ';' or ',' or '!' or '?' ? " " : "; ");
+                text.Append(line);
+            }
+            return text.ToString().Replace("|", "\\|");
+        }
+
+        private void Code(IElement pre, Writer to)
+        {
+            var code = new StringBuilder();
+            var stack = new Stack<INode?>([pre]);
+            while (stack.TryPop(out var node))
+            {
+                if (node is null)
+                {
+                    // The end of an element that is a line of its own.
+                    if (code.Length > 0 && code[^1] != '\n') code.Append('\n');
+                }
+                else if (node is IText text) code.Append(text.Data);
+                else if (node is IElement element && !LeftOut(element))
+                {
+                    if (element.LocalName == "br") code.Append('\n');
+                    if (element != pre && element.LocalName is "div" or "li" or "tr" or "p") stack.Push(null);
+                    foreach (var child in element.ChildNodes.Reverse()) stack.Push(child);
+                }
+            }
+            var written = code.ToString().ReplaceLineEndings("\n").Trim('\n').TrimEnd();
+            if (written.Length == 0) return;
+            var fence = written.Contains("```") ? "~~~" : "```";
+            to.Add($"{fence}\n{written}\n{fence}");
+        }
+
+        private void Flatten(IElement element, StringBuilder to)
+        {
+            var stack = new Stack<INode>([element]);
+            while (stack.TryPop(out var node))
+            {
+                if (node is IText text) to.Append(text.Data.ReplaceLineEndings(" "));
+                else if (node is IElement inner && !LeftOut(inner))
+                {
+                    to.Append(' ');
+                    foreach (var child in inner.ChildNodes.Reverse()) stack.Push(child);
+                }
+            }
+        }
+    }
+
+    /// <summary>Collects blocks. Text that is not yet a block is in <see cref="Inline"/>.</summary>
+    private sealed class Writer
+    {
+        private readonly List<string> blocks = [];
+
+        public StringBuilder Inline { get; } = new();
+
+        public void Add(string block)
+        {
+            Flush();
+            if (block.Length > 0) blocks.Add(block);
+        }
+
+        public void Flush()
+        {
+            if (Inline.Length == 0) return;
+            var lines = Inline.ToString().Split(Break).Select(Line).Where(l => l.Length > 0);
+            var text = string.Join("\n", lines);
+            Inline.Clear();
+            if (text.Length > 0) blocks.Add(text);
+        }
+
+        public List<string> Done()
+        {
+            Flush();
+            return blocks;
+        }
+    }
+}
