@@ -87,17 +87,34 @@ public static partial class AnswerCheck
             : CheckResult.SecondRoundDiffered;
     }
 
-    // Looking comes first, as the quote does for text.
+    // Looking comes first, as the quote does for text. Then each option is judged on its own, since a model that only
+    // names one option can miss that another is right too.
     private static readonly object ImageSchema = new
     {
         type = "object",
         properties = new
         {
             seen = new { type = "string" },
-            reason = new { type = "string" },
+            options = new
+            {
+                type = "array",
+                minItems = 4,
+                maxItems = 4,
+                items = new
+                {
+                    type = "object",
+                    properties = new
+                    {
+                        number = new { type = "integer" },
+                        reason = new { type = "string" },
+                        correct = new { type = "boolean" },
+                    },
+                    required = new[] { "number", "reason", "correct" },
+                },
+            },
             answer = new { type = "integer" },
         },
-        required = new[] { "seen", "reason", "answer" },
+        required = new[] { "seen", "options", "answer" },
     };
 
     /// <summary>The check of a question on an image. The model must give the marked answer twice with the image, in
@@ -124,21 +141,27 @@ public static partial class AnswerCheck
             prompt.AppendLine().AppendLine(images.Count > 0
                 ? """
                   First write in "seen" what in the image settles the question, read carefully.
-                  Then give in "reason" one sentence that holds each condition of the question against it.
+                  Then in "options" take every option in turn, whatever you found before it: give in "reason" one
+                  sentence that holds it against each condition of the question, and in "correct" whether it meets them.
                   Then give in "answer" the number of the one correct option. Give 0 if the image cannot be read, if it
-                  does not show the answer, or if none or more than one option is correct.
+                  does not show the answer, if none or more than one option is correct, or if the answer is a number that
+                  is neither printed in the image nor follows exactly from printed numbers.
                   """
                 : """
                   The question is about an image that you are not given. Say what the notes alone settle.
                   First write in "seen" the words of the notes that settle the question, or nothing.
-                  Then give in "reason" one sentence on whether they do.
+                  Then in "options" give for every option in "reason" one sentence on it, and in "correct" whether the
+                  notes show it to be correct.
                   Then give in "answer" the number of the option that the notes show to be correct. Give 0 if the notes
                   alone do not settle it. Do not guess.
                   """);
             var reply = Read(await model.CompleteAsync(
                 images.Count > 0 ? ImageCheckerRules : CheckerRules, prompt.ToString(), ImageSchema, 0, images, name,
                 cancel));
-            return reply?.Answer is { } answer && answer >= 1 && answer <= options.Count && options[answer - 1].Correct;
+            if (reply?.Answer is not { } answer || answer < 1 || answer > options.Count || !options[answer - 1].Correct)
+                return false;
+            // With the image no other option may be judged correct either.
+            return images.Count == 0 || (reply.Options ?? []).All(o => o is null || !o.Correct || o.Number == answer);
         }
     }
 
@@ -180,5 +203,7 @@ public static partial class AnswerCheck
         catch (JsonException) { return null; }
     }
 
-    private sealed record Reply(string? Quote, string? Reason, int? Answer);
+    /// <param name="Options">Only asked for of an image: what the model says of each option.</param>
+    private sealed record Reply(string? Quote, string? Reason, int? Answer, List<Verdict?>? Options = null);
+    private sealed record Verdict(int Number, bool Correct);
 }

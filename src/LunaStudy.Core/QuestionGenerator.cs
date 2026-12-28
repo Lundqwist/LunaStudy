@@ -92,12 +92,14 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
         must not be able to answer: ask about the less obvious parts, not the one anybody would guess.
         Never ask about colours, layout or how the image looks.
         Use only what is seen in the image or stated in the notes. Never guess a value: ask for a number only if that
-        number is printed in the image, and never for a rough or estimated one. Ask which is larger only if the
-        difference is plain to see.
+        number is printed in the image, and never for a rough or estimated one. Add or subtract only numbers that are
+        printed, never heights or positions read off an axis. Ask which is larger only if the difference is plain to
+        see.
         Name what to look at by what it is, such as "In the chart of monthly sales, ...". Never write "the image",
         "the picture", "above" or "below" to point at it.
         The question must not contain the answer, and must not say what only the image should tell.
-        Each question has exactly one correct answer and three wrong answers that are clearly wrong according to the
+        Each question has exactly one correct answer: check that none of the other three also meets what is asked,
+        such as a second value above a limit. The three wrong answers are clearly wrong according to the
         image, but believable to someone who has not looked. Use things of the same kind from the image.
         "why" says in one sentence why that wrong answer does not fit. "explanation" says in one or two sentences
         what in the image makes the correct answer correct. The learner never sees the notes: never write "the notes"
@@ -282,9 +284,6 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
             if (ToQuestion(d, domain, topic, "") is not { } q || PointsAtImage().IsMatch(q.Text)
                 || Estimate().IsMatch(q.Text) || StandsOut(q)) continue;
             var answer = q.Options[0].Text;
-            // One image seldom has two things to ask with the same answer: it is the same question in other words.
-            if (asked.Any(a => a.Options.Any(o => o.Correct && Core(o.Text, domain) == Core(answer, domain))))
-                continue;
             var description = Holds(image.Description, answer) ? PlainDescription : image.Description;
             q = q with { Images = [image with { Description = description }] };
             if (Duplicates.IsDuplicate(q, asked)) continue;

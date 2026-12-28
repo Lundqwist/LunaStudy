@@ -80,6 +80,8 @@ public sealed partial class ImageQuestionTests : IDisposable
         public Func<int, bool> Agrees { get; set; } = _ => true;
         public bool RightWithoutImage { get; set; }
         public bool Facts { get; set; } = true;
+        /// <summary>Whether the check also calls another option right.</summary>
+        public bool TwoRight { get; set; }
         private int checks;
 
         [GeneratedRegex(@"^Write (\d+) ")]
@@ -126,7 +128,13 @@ public sealed partial class ImageQuestionTests : IDisposable
                 }));
             }
             var agrees = images.Count > 0 ? Agrees(++checks) : RightWithoutImage;
-            return Task.FromResult(Agree(call.Prompt, agrees));
+            var reply = JsonNode.Parse(Agree(call.Prompt, agrees))!;
+            if (TwoRight && images.Count > 0)
+            {
+                var other = reply["answer"]!.GetValue<int>() % 4 + 1;
+                reply["options"] = new JsonArray(new JsonObject { ["number"] = other, ["correct"] = true });
+            }
+            return Task.FromResult(reply.ToJsonString());
         }
 
         private static object Question(int statement, string question, string correct) => new
@@ -222,6 +230,17 @@ public sealed partial class ImageQuestionTests : IDisposable
         Assert.Equal(1, job.ImagesWithout);
     }
 
+    [Fact]
+    public async Task A_question_with_a_second_right_option_is_thrown_away()
+    {
+        var model = new Fake { TwoRight = true };
+        var job = Store().Start(PackOf(TopicWith("Sales", Image(1))), "test:1b");
+
+        await Run(job, model);
+
+        Assert.Equal(0, job.ImageQuestions);
+    }
+
     [Theory]
     [InlineData("In the image above, which part is largest?")]
     [InlineData("Which part is largest in this picture?")]
@@ -250,9 +269,9 @@ public sealed partial class ImageQuestionTests : IDisposable
     }
 
     [Fact]
-    public async Task The_same_answer_is_asked_for_once_on_an_image()
+    public async Task The_same_question_is_kept_once_on_an_image()
     {
-        var model = new Fake { Right = _ => "North" };
+        var model = new Fake { Right = _ => "North", Text = _ => "In the chart of sales, which region is largest?" };
         var job = Store().Start(PackOf(TopicWith("Sales", Image(1))), "test:1b");
 
         await Run(job, model);
@@ -268,7 +287,9 @@ public sealed partial class ImageQuestionTests : IDisposable
 
         await Run(job, model);
 
-        Assert.Equal("Image", Assert.Single(Assert.Single(Made(job.Finish(new Random(1)))).Images).Description);
+        var made = Made(job.Finish(new Random(1)));
+        Assert.NotEmpty(made);
+        Assert.All(made, q => Assert.Equal("Image", Assert.Single(q.Images).Description));
     }
 
     [Fact]
