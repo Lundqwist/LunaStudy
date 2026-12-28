@@ -29,6 +29,10 @@ public static partial class StatementSplitter
     [GeneratedRegex(@"^\s*(([-*_]\s*){3,}|\[Image(:[^\]]*)?\]|(!\[(\\.|[^\]\\])*\]\(([^()]|\([^()]*\))*\)\s*)+)$")]
     private static partial Regex Nothing();
 
+    /// <summary>The line that says which file the text came from. An address is a link on its own.</summary>
+    [GeneratedRegex(@"^Source: [^|]+\.(pdf|docx|md|markdown|txt|html?)$", RegexOptions.IgnoreCase)]
+    private static partial Regex SourceFile();
+
     /// <summary>A link on its own, or one after a word that only says it is a link. Other text before a link is
     /// something to ask about.</summary>
     [GeneratedRegex(@"^\s*(([-*+]|\d+[.)])\s+)?((sources?|links?|read more|see( also)?|more|references?|källa|källor|länk|läs mer|se( även)?)\s*:\s*)?(<?https?://\S+?>?|\[[^\]]*\]\(([^()]|\([^()]*\))*\))\.?$",
@@ -168,7 +172,8 @@ public static partial class StatementSplitter
                 EndAll();
                 heading = title.Groups["text"].Value;
             }
-            else if (Nothing().IsMatch(line) || LinkOnly().IsMatch(line) || TableRule().IsMatch(line))
+            else if (Nothing().IsMatch(line) || LinkOnly().IsMatch(line) || SourceFile().IsMatch(line)
+                || TableRule().IsMatch(line))
             {
                 EndParagraph();
                 EndItem();
