@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.Core;
@@ -69,6 +70,9 @@ public static partial class PdfText
     /// <param name="drawing">Whether figures can be drawn.</param>
     private sealed class Pictured(string origin, bool drawing)
     {
+        /// <summary>Finding figures takes time, which must not be so much that the text is lost.</summary>
+        private static readonly TimeSpan FindingTime = TimeSpan.FromSeconds(25);
+        private readonly Stopwatch clock = Stopwatch.StartNew();
         private readonly List<Found> found = [];
         private readonly Dictionary<string, (Kind Kind, SourceImage? Image)?> seen = new(StringComparer.Ordinal);
         /// <summary>The pages with a drawing, by what the drawing looks like.</summary>
@@ -82,7 +86,8 @@ public static partial class PdfText
         public void Page(Page page, Page? clipped, List<Block> blocks, int start, Words words, bool text,
             CancellationToken stop)
         {
-            if (drawing)
+            // When that time is over, the rest of the pages are read as without anything to draw with.
+            if (drawing && clock.Elapsed < FindingTime)
                 try
                 {
                     Figured(clipped ?? page, blocks, start, words, text, stop);
@@ -165,13 +170,18 @@ public static partial class PdfText
             }
 
             var sheet = new Box(0, page.Width, 0, page.Height);
-            var covering = pictures.Sum(p => p.Box.Within(sheet)?.Area ?? 0) >= PageCover * sheet.Area;
+            bool Covers(Picture p) => (p.Box.Within(sheet)?.Area ?? 0) >= PageCover * sheet.Area;
+            // Also a scan in many tiles that are not joined.
+            var tiles = pictures.Count >= 8 && pictures.Sum(p => p.Box.Within(sheet)?.Area ?? 0) >= PageCover * sheet.Area;
+            var covering = tiles || pictures.Any(Covers);
+            // Text over a picture of the whole page: a scanned page, whose text is what counts.
             if (covering && text)
             {
                 scans++;
-                return;
+                if (tiles) pictures = [];
+                else pictures.RemoveAll(Covers);
             }
-            if (covering)
+            else if (covering)
             {
                 // A scan without text. Only a blank one is left out.
                 foreach (var picture in pictures)

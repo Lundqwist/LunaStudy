@@ -16,13 +16,13 @@ public static partial class PdfText
     private const int MaxShapes = 100_000;
 
     [GeneratedRegex(@"^(Figure|FIGURE|Fig\.?|FIG\.?|Figur|FIGUR|Bild|Diagram|Chart|CHART|Exhibit)\s*"
-        + @"([A-Z][.\-]?)?\d+([.\-–]\d+)*[A-Za-z]?\s*($|[:.|\-—–](?!\d)|\s[\p{Lu}(])")]
+        + @"([A-Z]{1,4}[.\-]?)?\d+([.\-–]\d+)*[A-Za-z]?\s*($|[:.|\-—–](?!\d)|\s[\p{Lu}(])")]
     private static partial Regex FigureCaption();
 
     [GeneratedRegex(@"^[a-h]\)\s")]
     private static partial Regex PanelTitle();
 
-    [GeneratedRegex(@"^(Table|TABLE|Tabell)\s*([A-Z][.\-]?)?\d+([.\-–]\d+)*[A-Za-z]?\s*($|[:.|\-—–](?!\d)|\s[\p{Lu}(])")]
+    [GeneratedRegex(@"^(Table|TABLE|Tabell)\s*([A-Z]{1,4}[.\-]?)?\d+([.\-–]\d+)*[A-Za-z]?\s*($|[:.|\-—–](?!\d)|\s[\p{Lu}(])")]
     private static partial Regex TableCaption();
 
     /// <param name="Slants">Lines that are neither level nor upright, and curves.</param>
@@ -171,7 +171,9 @@ public static partial class PdfText
             for (var j = i + 1; j < figures.Count; j++)
             {
                 var (a, b) = (figures[i], figures[j]);
-                if (a.Box.Overlap(b.Box) < 0.3 * Math.Min(a.Box.Area, b.Box.Area)) continue;
+                // Less is needed when one has no caption of its own: it is likely a part of the other.
+                var much = a.Caption.Length > 0 && b.Caption.Length > 0 ? 0.3 : 0.1;
+                if (a.Box.Overlap(b.Box) < much * Math.Min(a.Box.Area, b.Box.Area)) continue;
                 figures[i] = new Figure(a.Box.And(b.Box), a.Caption.Length > 0 ? a.Caption : b.Caption, null,
                     a.Look + b.Look);
                 figures.RemoveAt(j);

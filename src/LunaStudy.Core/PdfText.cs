@@ -74,7 +74,15 @@ public static partial class PdfText
             return problem ?? unfinished;
         });
         cancel.ThrowIfCancellationRequested();
-        return ReferenceEquals(result, unfinished) ? rest!() : result;
+        if (!ReferenceEquals(result, unfinished)) return result;
+        try
+        {
+            return rest!();
+        }
+        catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException))
+        {
+            return new SourceResult(name, null, Damaged);
+        }
     }
 
     /// <summary>A problem with the file, or else what makes the result of it.</summary>
