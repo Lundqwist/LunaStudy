@@ -16,15 +16,17 @@ public sealed class QuestionJobStore(string path)
 
     /// <summary>Starts a job on a pack, in place of any earlier one.</summary>
     /// <param name="model">The model that is going to write the questions.</param>
+    /// <param name="leftOut">The names of the topics that get no questions.</param>
     /// <exception cref="InvalidDataException">An image of the pack is missing or has changed.</exception>
-    public QuestionJob Start(Pack pack, string model)
+    public QuestionJob Start(Pack pack, string model, IReadOnlyList<string>? leftOut = null)
     {
         var (_, data) = PackFile.Write(pack);
         // Read back, so that the job sees the same pack now as after a restart.
         var saved = ReadPack(data);
         var parts = new List<PartState>();
+        var without = new HashSet<string>(leftOut ?? [], StringComparer.Ordinal);
         foreach (var domain in saved.Domains)
-            foreach (var topic in domain.Topics)
+            foreach (var topic in domain.Topics.Where(t => !without.Contains(t.Name)))
             {
                 var texts = QuestionGenerator.Chunks(topic, QuestionJob.PartSize);
                 foreach (var (text, statements) in texts.Zip(StatementSplitter.Split(texts)))
@@ -44,6 +46,7 @@ public sealed class QuestionJobStore(string path)
             PackHash = PackFile.Hash(data),
             Pass = 1,
             Parts = parts,
+            LeftOut = [.. without],
         };
 
         // The old state first: it must never be left beside the new pack.
@@ -127,9 +130,11 @@ internal sealed class JobState
     public int Pass { get; set; }
     public bool Finished { get; set; }
     public List<PartState> Parts { get; set; } = [];
+    /// <summary>The topics the user chose to make no questions for. Missing in older files.</summary>
+    public List<string> LeftOut { get; set; } = [];
 
     /// <summary>Whether nothing needed is null, as it can be in a damaged or changed file.</summary>
-    public bool IsWhole() => Model is not null && Parts is not null && Parts.All(p =>
+    public bool IsWhole() => Model is not null && LeftOut is not null && Parts is not null && Parts.All(p =>
         p is { Domain: not null, Topic: not null, Text: not null, Statements: not null, Given: not null }
         && p.Given.All(g => g is { Name: not null, Answer: not null })
         && p.Statements.All(s => s is { Text: not null, Questions: not null }

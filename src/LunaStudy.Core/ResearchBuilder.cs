@@ -3,12 +3,45 @@ using System.Text.RegularExpressions;
 
 namespace LunaStudy.Core;
 
+/// <summary>A part of a source, which becomes one topic of the pack.</summary>
+public sealed class SourcePart
+{
+    internal SourcePart(string heading, int characters, string start, bool ticked) =>
+        (Heading, Characters, Start, Ticked) = (heading, characters, start, ticked);
+
+    /// <summary>The headings it is under, or the name or number it goes by without them.</summary>
+    public string Heading { get; }
+    /// <summary>The length of its text.</summary>
+    public int Characters { get; }
+    /// <summary>The first words of its text.</summary>
+    public string Start { get; }
+    /// <summary>Whether questions are made for it. The text is in the notes either way.</summary>
+    public bool Ticked { get; set; }
+}
+
+/// <summary>New research: the pack, and the topics in it that get no questions.</summary>
+public sealed record ResearchPack(Pack Pack, IReadOnlyList<string> LeftOut);
+
 /// <summary>Sorts the text of sources into a pack: one exam area per source and one topic per heading. No model is
 /// used, and the text goes into the notes as it is.</summary>
 public static partial class ResearchBuilder
 {
     /// <summary>How long a part of a text without headings is at most.</summary>
     private const int PartLength = 6000;
+    private const int StartLength = 90;
+
+    /// <summary>Headings that never hold subject matter, in small letters without numbers and punctuation. Short on
+    /// purpose: one such as "Notes", "Media" or "Sources" can be the subject itself.</summary>
+    private static readonly HashSet<string> NeverSubject =
+    [
+        "references", "notes and references", "references and notes", "citations", "external links", "further reading",
+        "see also", "related pages", "related resources", "related articles", "media credits", "credits",
+        "terms of service", "terms of use", "user permissions", "share", "share this article", "you might like",
+        "you may also like", "last updated",
+        "referenser", "källor", "källförteckning", "noter", "externa länkar", "se även", "vidare läsning", "läs mer",
+        "relaterade artiklar", "relaterade sidor", "dela", "senast uppdaterad",
+    ];
+
     [GeneratedRegex(@"^ {0,3}(?<marks>#{1,6})[ \t]+(?<text>.*?)([ \t]+#+)?[ \t]*$")]
     private static partial Regex Heading();
 
@@ -19,10 +52,42 @@ public static partial class ResearchBuilder
     [GeneratedRegex(@"^\s*!\[(?<alt>(?:\\.|[^\]\\])*)\]\(\s*(<[^<>]*>|(?:[^()\s]|\([^()\s]*\))*)(\s+""[^""]*"")?\s*\)$")]
     private static partial Regex OneImage();
 
-    private sealed record Section(List<string> Path, string Body);
+    /// <param name="Headed">Whether the path is of headings of the text.</param>
+    private sealed record Section(List<string> Path, string Body, bool Headed = false);
 
-    public static Pack Build(string title, IReadOnlyList<SourceText> sources)
+    /// <summary>The parts of a source as <see cref="Build"/> makes them, in the same order. Those under a heading
+    /// that never holds subject matter are not ticked.</summary>
+    public static IReadOnlyList<SourcePart> Parts(SourceText source) =>
+    [
+        .. Sections(source).Select(s => new SourcePart(
+            string.Join(" > ", s.Path), s.Body.Length, FirstWords(s.Body),
+            !(s.Headed && s.Path.Any(IsNeverSubject)))),
+    ];
+
+    private static bool IsNeverSubject(string heading) => NeverSubject.Contains(string.Join(' ',
+        new string([.. heading.Select(c => char.IsLetter(c) ? char.ToLowerInvariant(c) : ' ')])
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)));
+
+    private static string FirstWords(string body)
     {
+        // Without the signs of the headings that are kept in the text.
+        var text = OneLine(string.Join(' ', body.Split('\n').Take(20).Select(line => line.TrimStart().TrimStart('#'))));
+        if (text.Length <= StartLength) return text;
+        var space = text.LastIndexOf(' ', StartLength);
+        var length = space > 0 ? space : char.IsHighSurrogate(text[StartLength - 1]) ? StartLength - 1 : StartLength;
+        return text[..length] + "...";
+    }
+
+    public static Pack Build(string title, IReadOnlyList<SourceText> sources) =>
+        BuildChosen(title, [.. sources.Select(s => (s, (IReadOnlySet<int>)new HashSet<int>()))]).Pack;
+
+    /// <summary>As <see cref="Build"/>, and also tells which topics the unticked parts became.</summary>
+    /// <param name="chosen">Each source with the places in <see cref="Parts"/> of those that are not ticked.</param>
+    public static ResearchPack BuildChosen(
+        string title, IReadOnlyList<(SourceText Source, IReadOnlySet<int> LeftOut)> chosen)
+    {
+        var sources = chosen.Select(c => c.Source).ToList();
+        var leftOut = new List<string>();
         var areas = sources.Select(source => (Source: source, Sections: Sections(source))).ToList();
         var headings = areas.SelectMany(a => a.Sections).CountBy(s => s.Path[^1], StringComparer.OrdinalIgnoreCase)
             .ToDictionary(StringComparer.OrdinalIgnoreCase);
@@ -32,7 +97,7 @@ public static partial class ResearchBuilder
         var topicNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var intro = new StringBuilder();
         var total = Math.Max(1, sources.Sum(Characters));
-        foreach (var (source, sections) in areas)
+        foreach (var (area, (source, sections)) in areas.Index())
         {
             var origin = OneLine(source.Origin);
             var domain = new Domain
@@ -44,7 +109,7 @@ public static partial class ResearchBuilder
             pack.Domains.Add(domain);
             intro.Append($"- {domain.Name}: {origin}\n");
 
-            foreach (var section in sections)
+            foreach (var (part, section) in sections.Index())
             {
                 // A heading that is used more than once says too little on its own.
                 var name = section.Path[^1];
@@ -57,11 +122,12 @@ public static partial class ResearchBuilder
                 if (domain.Topics.Count == 0) topic.Notes.Append($"Source: {origin}\n\n");
                 topic.Notes.Append(section.Body);
                 domain.Topics.Add(topic);
+                if (chosen[area].LeftOut.Contains(part)) leftOut.Add(topic.Name);
             }
         }
         pack.Intro = intro.ToString();
         // Read as the saved file will be, so that terms and everything else are the same after a reload.
-        return ResearchParser.Parse(ResearchWriter.Write(pack));
+        return new ResearchPack(ResearchParser.Parse(ResearchWriter.Write(pack)), leftOut);
     }
 
     /// <summary>The length of a source, spaces not counted.</summary>
@@ -111,13 +177,13 @@ public static partial class ResearchBuilder
             }
             if (waiting.Count > 0) body = string.Join('\n', waiting) + "\n\n" + body;
             waiting.Clear();
-            sections.Add(new Section([.. path.Select(p => p.Text)], body));
+            sections.Add(new Section([.. path.Select(p => p.Text)], body, true));
         }
         if (waiting.Count > 0)
         {
             var rest = string.Join('\n', waiting);
             if (sections.Count > 0) sections[^1] = sections[^1] with { Body = $"{sections[^1].Body}\n\n{rest}" };
-            else sections.Add(new Section([.. path.Select(p => p.Text)], rest));
+            else sections.Add(new Section([.. path.Select(p => p.Text)], rest, true));
         }
         return sections;
     }

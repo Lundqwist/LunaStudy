@@ -15,7 +15,26 @@ public sealed class DraftSource
     public string Origin { get; }
     public bool IsFile => FileHash is not null;
     /// <summary>Null until it has been read.</summary>
-    public SourceResult? Result { get; internal set; }
+    public SourceResult? Result
+    {
+        get => result;
+        internal set
+        {
+            result = value;
+            Parts = value?.Source is { } source ? ResearchBuilder.Parts(source) : [];
+        }
+    }
+
+    /// <summary>The parts of its text, each ticked if it is to get questions. None until it has been read.</summary>
+    public IReadOnlyList<SourcePart> Parts { get; private set; } = [];
+
+    private SourceResult? result;
+
+    /// <summary>The length of its text in the ticked parts: all of it when every part is ticked.</summary>
+    internal int Characters =>
+        Result?.Source is { } source && Parts.Any(p => p.Ticked)
+            ? Math.Max(0, source.Text.Length - Parts.Where(p => !p.Ticked).Sum(p => p.Characters))
+            : 0;
 
     /// <summary>Tells addresses that are the same page, or files with the same name.</summary>
     internal string Key { get; }
@@ -44,7 +63,19 @@ public sealed class ResearchDraft
 
     /// <summary>The texts that have been read, in full.</summary>
     public IReadOnlyList<SourceText> Texts => [.. sources.Select(s => s.Result?.Source).OfType<SourceText>()];
-    public int Characters => Texts.Sum(t => t.Text.Length);
+    /// <summary>The length of the text that questions are made from.</summary>
+    public int Characters => sources.Sum(s => s.Characters);
+    /// <summary>Whether any part of the texts is to get questions.</summary>
+    public bool AnyTicked => sources.Any(s => s.Parts.Any(p => p.Ticked));
+    /// <summary>The texts that have been read, each with the places of the parts that are not ticked, as
+    /// <see cref="ResearchBuilder.BuildChosen"/> takes them. A copy, which later ticks do not change.</summary>
+    public IReadOnlyList<(SourceText Source, IReadOnlySet<int> LeftOut)> Chosen =>
+    [
+        .. from source in sources
+           where source.Result?.Source is not null
+           select (source.Result!.Source!, (IReadOnlySet<int>)source.Parts.Index()
+               .Where(p => !p.Item.Ticked).Select(p => p.Index).ToHashSet()),
+    ];
     /// <summary>The number of sources not yet read.</summary>
     public int Unread => sources.Count(s => s.Result is null);
     public int Failed => sources.Count(s => s.Result is { Source: null });

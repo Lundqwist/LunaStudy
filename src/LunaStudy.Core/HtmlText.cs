@@ -33,6 +33,16 @@ public static partial class HtmlText
 
     private static readonly HashSet<string> NotContentRoles = ["navigation", "banner", "contentinfo", "search"];
 
+    /// <summary>The words of a link that only goes back up the page it is on.</summary>
+    [GeneratedRegex(
+        @"^\W*(back to (the )?top|return to (the )?top|to (the )?top|till toppen|tillbaka (till toppen|upp))\W*$",
+        RegexOptions.IgnoreCase)]
+    private static partial Regex ToTop();
+
+    /// <summary>All the text of a placeholder that stands there until the real content has been fetched.</summary>
+    [GeneratedRegex(@"^\s*(loading|laddar|läser in)\s*(\.+|…)?\s*$", RegexOptions.IgnoreCase)]
+    private static partial Regex Loading();
+
     private static readonly HashSet<string> Blocks =
     [
         "address", "article", "aside", "blockquote", "body", "caption", "center", "dd", "details", "dialog", "dir", "div",
@@ -99,6 +109,7 @@ public static partial class HtmlText
             var name = element.LocalName;
             if (NotContent.Contains(name) || element.ClassList.Any(WikiMenus.Contains)) return true;
             if (element.GetAttribute("role") is { } role && NotContentRoles.Contains(role)) return true;
+            if (IsClutter(element)) return true;
             // A tab or a closed section is there to be read, hidden or not.
             if ((element.HasAttribute("hidden") && element.GetAttribute("hidden") != "until-found"
                     || element.GetAttribute("aria-hidden") == "true")
@@ -116,6 +127,40 @@ public static partial class HtmlText
                     && element.Closest("h1, h2, h3, h4, h5, h6, th, td, dt, summary") is null,
                 _ => false,
             };
+        }
+
+        /// <summary>Things the markup says are no part of the text: a wiki template's "view talk edit" links, the
+        /// pop-up label of a share button, a sign that something is loading, and a link back to the top.</summary>
+        private static bool IsClutter(IElement element) =>
+            element.ClassList.Contains("navbar") && element.QuerySelector(".nv-view, .nv-talk, .nv-edit") is not null
+            || element.HasAttribute("popover")
+                && element.Id?.Split('-', '_').Contains("share", StringComparer.OrdinalIgnoreCase) == true
+            || element.ClassList.Any(c => c.Contains("loading", StringComparison.OrdinalIgnoreCase)
+                    || c.Contains("spinner", StringComparison.OrdinalIgnoreCase))
+                && Loading().IsMatch(element.TextContent)
+            || element.LocalName == "a" && element.GetAttribute("href")?.StartsWith('#') == true
+                && ToTop().IsMatch(element.TextContent);
+
+        /// <summary>A word written downwards, one letter and a line break at a time, or null. Only a capital and
+        /// small letters, so that a list of letters such as A, B and C stays as it is.</summary>
+        private static string? Stacked(IElement element)
+        {
+            if (element.ChildElementCount < 2 || element.Children.Any(c => c.LocalName != "br")) return null;
+            var word = new StringBuilder();
+            var broken = true;
+            foreach (var node in element.ChildNodes)
+            {
+                if (node is IElement) broken = true;
+                else if (node is IText { Data: var data } && data.Trim() is { Length: > 0 } letter)
+                {
+                    if (!broken || letter.Length > 1
+                        || !(word.Length == 0 ? char.IsUpper(letter[0]) : char.IsLower(letter[0])))
+                        return null;
+                    word.Append(letter);
+                    broken = false;
+                }
+            }
+            return word.Length > 2 ? word.ToString() : null;
         }
 
         /// <summary>The text of an element and all inside it, as Markdown blocks with a blank line between.</summary>
@@ -189,6 +234,11 @@ public static partial class HtmlText
             }
             if (!Blocks.Contains(name))
             {
+                if (Stacked(element) is { } word)
+                {
+                    to.Inline.Append(word);
+                    return;
+                }
                 Children(element, to, depth);
                 return;
             }
