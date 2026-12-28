@@ -29,6 +29,9 @@ public static partial class StatementSplitter
     [GeneratedRegex(@"^\s*(([-*_]\s*){3,}|\[Image(:[^\]]*)?\]|(!\[(\\.|[^\]\\])*\]\(([^()]|\([^()]*\))*\)\s*)+)$")]
     private static partial Regex Nothing();
 
+    [GeneratedRegex(@"^\s*(\[Image(:[^\]]*)?\]|!\[)")]
+    private static partial Regex Picture();
+
     /// <summary>The first line, when it says which file the text came from. An address is a link on its own.</summary>
     [GeneratedRegex(@"^Source: [^|]+\.(pdf|docx|md|markdown|txt|html?)$", RegexOptions.IgnoreCase)]
     private static partial Regex SourceFile();
@@ -121,6 +124,8 @@ public static partial class StatementSplitter
         private string? fence;
         private int part;
         private bool started;
+        /// <summary>Whether there has been an image, so that a line may tell where one is from.</summary>
+        private bool pictured;
 
         public List<Found> Read(IReadOnlyList<string> parts)
         {
@@ -176,8 +181,9 @@ public static partial class StatementSplitter
                 heading = title.Groups["text"].Value;
             }
             else if (Nothing().IsMatch(line) || LinkOnly().IsMatch(line) || !started && SourceFile().IsMatch(line)
-                || TableRule().IsMatch(line))
+                || TableRule().IsMatch(line) || pictured && trimmed.StartsWith("Image source: ", StringComparison.Ordinal))
             {
+                pictured |= Picture().IsMatch(line);
                 EndParagraph();
                 EndItem();
             }

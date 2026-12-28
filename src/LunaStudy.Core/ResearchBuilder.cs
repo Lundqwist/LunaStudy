@@ -20,7 +20,11 @@ public sealed class SourcePart
 }
 
 /// <summary>New research: the pack, and the topics in it that get no questions.</summary>
-public sealed record ResearchPack(Pack Pack, IReadOnlyList<string> LeftOut);
+public sealed record ResearchPack(Pack Pack, IReadOnlyList<string> LeftOut)
+{
+    /// <summary>What to tell about the research, such as that images did not fit, or null.</summary>
+    public string? Note { get; init; }
+}
 
 /// <summary>Sorts the text of sources into a pack: one exam area per source and one topic per heading. No model is
 /// used, and the text goes into the notes as it is.</summary>
@@ -29,6 +33,8 @@ public static partial class ResearchBuilder
     /// <summary>How long a part of a text without headings is at most.</summary>
     private const int PartLength = 6000;
     private const int StartLength = 90;
+    /// <summary>Room left below what a zip may hold for the questions that are added to the research.</summary>
+    private const int ForQuestions = 2 * 1024 * 1024;
 
     /// <summary>Headings that never hold subject matter, in small letters without numbers and punctuation. Short on
     /// purpose: one such as "Notes", "Media" or "Sources" can be the subject itself.</summary>
@@ -59,9 +65,10 @@ public static partial class ResearchBuilder
     /// that never holds subject matter are not ticked.</summary>
     public static IReadOnlyList<SourcePart> Parts(SourceText source) =>
     [
-        .. Sections(source).Select(s => new SourcePart(
-            string.Join(" > ", s.Path), s.Body.Length, FirstWords(s.Body),
-            !(s.Headed && s.Path.Any(IsNeverSubject)))),
+        .. Sections(source).Select(s => (Section: s, Text: SourceImage.Without(s.Body, source.Images)))
+            .Select(s => new SourcePart(
+                string.Join(" > ", s.Section.Path), s.Text.Length, FirstWords(s.Text),
+                !(s.Section.Headed && s.Section.Path.Any(IsNeverSubject)))),
     ];
 
     private static bool IsNeverSubject(string heading) => NeverSubject.Contains(string.Join(' ',
@@ -92,6 +99,8 @@ public static partial class ResearchBuilder
             .ToDictionary(StringComparer.OrdinalIgnoreCase);
 
         var pack = new Pack { Title = OneLine(title) is { Length: > 0 } t ? t : "Study pack" };
+        var images = sources.SelectMany(s => s.Images).DistinctBy(i => i.File).ToDictionary(i => i.File, i => i.Bytes);
+        var tooMany = TooMany(sources, images);
         var areaNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var topicNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var intro = new StringBuilder();
@@ -119,19 +128,42 @@ public static partial class ResearchBuilder
                 var topic = new Topic { Name = Unused(topicNames, name) };
                 // The blank line keeps the address out of the first sentence.
                 if (domain.Topics.Count == 0) topic.Notes.Append($"Source: {origin}\n\n");
-                topic.Notes.Append(section.Body);
+                // After the sections are made, so that their places stay as in Parts.
+                topic.Notes.Append(SourceImage.Without(
+                    section.Body, [.. source.Images.Where(i => tooMany.Contains(i.File))]));
                 domain.Topics.Add(topic);
                 topic.NoQuestions = chosen[area].LeftOut.Contains(part);
             }
         }
         pack.Intro = intro.ToString();
         // Read as the saved file will be, so that terms and everything else are the same after a reload.
-        pack = ResearchParser.Parse(ResearchWriter.Write(pack));
-        return new ResearchPack(pack, [.. pack.Topics.Where(t => t.NoQuestions).Select(t => t.Name)]);
+        pack = ResearchParser.Parse(ResearchWriter.Write(pack), images: file => images.GetValueOrDefault(file));
+        return new ResearchPack(pack, [.. pack.Topics.Where(t => t.NoQuestions).Select(t => t.Name)])
+        {
+            Note = tooMany.Count == 0 ? null
+                : $"{tooMany.Count} {(tooMany.Count == 1 ? "image was" : "images were")} left out, the largest first, " +
+                  "since research with its images can be 100 MB at most.",
+        };
+    }
+
+    /// <summary>The largest images, as many as must be left out for the pack to be loaded again.</summary>
+    private static HashSet<string> TooMany(List<SourceText> sources, Dictionary<string, byte[]> images)
+    {
+        var size = images.Values.Sum(b => (long)b.Length) + sources.Sum(s => (long)Encoding.UTF8.GetByteCount(s.Text));
+        var left = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (file, bytes) in images.OrderByDescending(i => i.Value.Length))
+        {
+            if (size <= PackFile.MaxUnpackedBytes - ForQuestions) break;
+            left.Add(file);
+            size -= bytes.Length;
+        }
+        foreach (var file in left) images.Remove(file);
+        return left;
     }
 
     /// <summary>The length of a source, spaces not counted.</summary>
-    private static long Characters(SourceText source) => source.Text.Count(c => !char.IsWhiteSpace(c));
+    private static long Characters(SourceText source) =>
+        SourceImage.Without(source.Text, source.Images).Count(c => !char.IsWhiteSpace(c));
 
     private static string NameOf(SourceText source) =>
         OneLine(source.Name) is { Length: > 0 } name ? name
@@ -145,10 +177,21 @@ public static partial class ResearchBuilder
         var lines = text.Split('\n');
         var headings = FindHeadings(lines);
         var name = NameOf(source);
+        var images = source.Images.Select(i => i.File).ToHashSet(StringComparer.Ordinal);
+        string Body(string part) => ResearchBuilder.Body(part, images);
 
         if (headings.Count == 0)
         {
-            var parts = NoteChunker.Split(text, PartLength).Select(Body).Where(p => p.Length > 0)
+            var cut = NoteChunker.Split(text, PartLength);
+            // The line that says where an image is from stays with the image.
+            for (var i = 1; i < cut.Count; i++)
+                if (source.Images.FirstOrDefault(image => cut[i].StartsWith(image.SourceLine, StringComparison.Ordinal))
+                    is { } image)
+                {
+                    cut[i - 1] += image.SourceLine + "\n";
+                    cut[i] = cut[i][image.SourceLine.Length..];
+                }
+            var parts = cut.Select(Body).Where(p => p.Length > 0)
                 .Select((body, i) => new Section([$"Part {i + 1}"], body))
                 .ToList();
             return parts.Count > 0 ? parts : [new Section([name], "")];
@@ -224,9 +267,10 @@ public static partial class ResearchBuilder
         }
     }
 
-    /// <summary>The lines of a topic, without blank ones at the start and end, and with no line that the file would
-    /// take for an image: the file has none to show, so its description is kept as text.</summary>
-    private static string Body(string text)
+    /// <summary>The lines of a topic, without blank ones at the start and end. A line that the file would take for
+    /// an image there is none of keeps its description as text.</summary>
+    /// <param name="images">The paths of the images of the source.</param>
+    private static string Body(string text, HashSet<string> images)
     {
         var lines = text.Split('\n').Select(line =>
         {
@@ -235,6 +279,7 @@ public static partial class ResearchBuilder
             if (!start.StartsWith("![", StringComparison.Ordinal) || !line.EndsWith(')')) return line;
             if (OneImage().Match(line) is not { Success: true } image)
                 return line[..^start.Length] + start[1..];
+            if (SourceImage.FileOf(start) is { } file && images.Contains(file)) return line;
             var description = image.Groups["alt"].Value.Trim();
             return description.Length > 0 ? $"[Image: {description}]" : "[Image]";
         });
