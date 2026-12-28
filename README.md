@@ -92,5 +92,6 @@ The Raleway font is under the SIL Open Font License ([OFL.txt](src/LunaStudy.UI/
 
 Libraries used:
 
+- [AngleSharp](https://www.nuget.org/packages/AngleSharp) reads web pages: MIT License.
 - [PdfPig](https://www.nuget.org/packages/PdfPig) reads PDF files: Apache License 2.0.
 - [Open XML SDK](https://www.nuget.org/packages/DocumentFormat.OpenXml) reads Word files: MIT License.

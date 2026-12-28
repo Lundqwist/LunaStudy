@@ -1,0 +1,170 @@
+using System.Net;
+using System.Text.RegularExpressions;
+
+namespace LunaStudy.Core;
+
+/// <summary>
+/// Fetches the pages the user gives the addresses of, and nothing else: no links are followed, no cookies are
+/// kept and nothing about the user is sent. What comes back is not trusted.
+/// </summary>
+public sealed partial class WebPages : IDisposable
+{
+    private const int MaxSize = 10 * 1024 * 1024;
+    private const int MaxRedirects = 10;
+    private const string TooLarge = "The page is too large. The limit is 10 MB.";
+    private const string NoAnswer = "The page did not answer.";
+    private const string NeedsLogin = "The page needs a login.";
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
+
+    private readonly HttpClient http;
+
+    /// <param name="handler">For tests. Redirects are followed here, so it must not follow them itself.</param>
+    public WebPages(HttpMessageHandler? handler = null)
+    {
+        // Not SocketsHttpHandler: the usual one keeps to Android's rules about plain HTTP.
+        http = new HttpClient(handler ?? new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            AutomaticDecompression = DecompressionMethods.All,
+        })
+        { Timeout = Timeout.InfiniteTimeSpan };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("LunaStudy");
+        http.DefaultRequestHeaders.Accept.ParseAdd("text/html, text/plain;q=0.9, text/markdown;q=0.9, */*;q=0.5");
+    }
+
+    public void Dispose() => http.Dispose();
+
+    /// <summary>An address with a scheme, which "host:port" is not.</summary>
+    [GeneratedRegex(@"^[a-z][a-z0-9+.\-]*:(?!\d)", RegexOptions.IgnoreCase)]
+    private static partial Regex Scheme();
+
+    [GeneratedRegex(@"(^|[/.\-_])(log[-_]?in|logga-?in|sign[-_]?in|logon|auth|oauth2?|sso)($|[/.\-_])", RegexOptions.IgnoreCase)]
+    private static partial Regex LoginPage();
+
+    /// <summary>A result for each address, in the order given. A problem with one never stops the others.</summary>
+    /// <param name="addresses">One address per line.</param>
+    /// <param name="progress">Told before each page is fetched.</param>
+    public async Task<IReadOnlyList<SourceResult>> FetchAsync(
+        string addresses, IProgress<(int Number, int Count)>? progress = null, CancellationToken cancel = default)
+    {
+        var found = Parse(addresses);
+        var results = new List<SourceResult>();
+        foreach (var (i, (origin, address)) in found.Index())
+        {
+            cancel.ThrowIfCancellationRequested();
+            progress?.Report((i + 1, found.Count));
+            results.Add(address is null
+                ? new SourceResult(origin, null, "This is not a web address. Only http and https can be used.")
+                // Away from the screen's thread, where Android does not allow the network.
+                : await Task.Run(() => FetchOneAsync(origin, address, cancel), cancel).ConfigureAwait(false));
+        }
+        return results;
+    }
+
+    /// <summary>Each address once, with no Uri if it cannot be used.</summary>
+    private static List<(string Origin, Uri? Address)> Parse(string addresses)
+    {
+        var found = new List<(string, Uri?)>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var line in addresses.Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var origin = Scheme().IsMatch(line) ? line : "https://" + line.TrimStart('/');
+            var usable = Uri.TryCreate(origin, UriKind.Absolute, out var address) && IsWeb(address) && address.Host.Length > 0;
+            // The part after "#" is a place in the page, not another page.
+            if (seen.Add(usable ? address!.GetLeftPart(UriPartial.Query) : line))
+                found.Add(usable ? (origin, address) : (line, null));
+        }
+        return found;
+    }
+
+    private static bool IsWeb(Uri address) => address.Scheme == Uri.UriSchemeHttp || address.Scheme == Uri.UriSchemeHttps;
+
+    private async Task<SourceResult> FetchOneAsync(string origin, Uri address, CancellationToken cancel)
+    {
+        SourceResult Failed(string problem) => new(origin, null, problem);
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        timeout.CancelAfter(Wait);
+        var at = address;
+        try
+        {
+            for (var redirects = 0; ; redirects++)
+            {
+                using var response = await http.GetAsync(at, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
+                    .WaitAsync(timeout.Token).ConfigureAwait(false);
+                var status = (int)response.StatusCode;
+                if (status is 301 or 302 or 303 or 307 or 308 && response.Headers.Location is { } location)
+                {
+                    var next = new Uri(at, location);
+                    // From http on to https is usual. Anything else than the web, or back from https, is not.
+                    if (!IsWeb(next) || at.Scheme == Uri.UriSchemeHttps && next.Scheme != Uri.UriSchemeHttps)
+                        return Failed("The page sends on to an address that is not allowed.");
+                    if (redirects == MaxRedirects) return Failed("The page sends on too many times.");
+                    at = next;
+                    continue;
+                }
+                if (status is 401 or 403) return Failed(NeedsLogin);
+                if (at != address && IsLogin(at) && !IsLogin(address)) return Failed(NeedsLogin);
+                if (status is 404 or 410) return Failed("The page was not found.");
+                if (status == 429) return Failed("The site has had too many requests. Try again later.");
+                if (status >= 500) return Failed($"The site has a problem (error {status}). Try again later.");
+                if (!response.IsSuccessStatusCode) return Failed($"The site did not give the page (error {status}).");
+                return await ReadAsync(origin, at, response.Content, timeout.Token).ConfigureAwait(false);
+            }
+        }
+        // Whatever goes wrong with one page, the others are still to be fetched. Android has errors of its own.
+        catch (Exception) when (!cancel.IsCancellationRequested)
+        {
+            return Failed(at.Scheme == Uri.UriSchemeHttp ? $"{NoAnswer} Try https:// instead of http://." : NoAnswer);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            throw new OperationCanceledException(cancel);
+        }
+    }
+
+    private static bool IsLogin(Uri address) => LoginPage().IsMatch($"{address.Host}{address.AbsolutePath}");
+
+    private static async Task<SourceResult> ReadAsync(string origin, Uri at, HttpContent content, CancellationToken cancel)
+    {
+        SourceResult Failed(string problem) => new(origin, null, problem);
+
+        if (content.Headers.ContentLength > MaxSize) return Failed(TooLarge);
+        var type = content.Headers.ContentType?.MediaType?.ToLowerInvariant();
+        var ending = Path.GetExtension(at.AbsolutePath).ToLowerInvariant();
+        var html = type is "text/html" or "application/xhtml+xml";
+        var plain = type is "text/plain" or "text/markdown" or "text/x-markdown";
+        // Some sites do not say what a file is, and then its name has to do.
+        if (type is null or "application/octet-stream")
+        {
+            html = ending is ".html" or ".htm";
+            plain = ending is ".md" or ".markdown" or ".txt";
+        }
+        if (!html && !plain && type is not null) return Failed("This type of page cannot be read.");
+
+        using var stream = await content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
+        var data = new MemoryStream();
+        var buffer = new byte[81920];
+        int read;
+        // Stopped as soon as it is too large, whatever the site said its size was.
+        while ((read = await stream.ReadAsync(buffer, cancel).AsTask().WaitAsync(cancel).ConfigureAwait(false)) > 0)
+        {
+            if (data.Length + read > MaxSize) return Failed(TooLarge);
+            data.Write(buffer, 0, read);
+        }
+
+        // With no type and no name to go by, what starts as a tag is a page.
+        if (!html && !plain)
+        {
+            html = data.ToArray().SkipWhile(b => b is 0xEF or 0xBB or 0xBF or <= 32).FirstOrDefault() == (byte)'<';
+            if (!html) return Failed("This type of page cannot be read.");
+        }
+
+        var text = TextBytes.Decode(data.ToArray(), content.Headers.ContentType?.CharSet, html);
+        var name = "";
+        if (html) (name, text) = HtmlText.Read(text);
+        return SourceResult.Of(name.Length > 0 ? name : origin, origin, text,
+            tooLittle: "The page has almost no text. It may need a login or be built by scripts.");
+    }
+}
