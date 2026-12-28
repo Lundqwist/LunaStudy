@@ -73,7 +73,8 @@ public sealed class DraftSource
 /// New research that is being put together: its title and sources. Kept apart from the screens, so that what is
 /// added and read is still there when the user comes back. Used from the screen's thread.
 /// </summary>
-public sealed class ResearchDraft
+/// <param name="drawer">Draws the figures of PDF files, where that can be done.</param>
+public sealed class ResearchDraft(IPdfDrawer? drawer = null)
 {
     /// <summary>With fewer characters than this in all, the text may not be enough for all the questions.</summary>
     public const int ShortText = 20_000;
@@ -225,7 +226,8 @@ public sealed class ResearchDraft
             var images = new Dictionary<string, byte[]>(pictures, StringComparer.OrdinalIgnoreCase);
             source.Result = source.IsFile
                 // Reading a long PDF takes a while. A cancel does not wait for it.
-                ? await Task.Run(() => FileText.Read(source.Origin, data, images), cancel).WaitAsync(cancel)
+                ? await Task.Run(() => FileText.Read(source.Origin, data, images, drawer, cancel), cancel)
+                    .WaitAsync(cancel)
                 : (await pages.FetchAsync(source.Origin, cancel: cancel))[0];
             // The text is kept, so the file is not needed any more, unless image files may still be added for it.
             if (source.Result.Source is not null && source.Result.Wanted.Count == 0) source.Data = [];

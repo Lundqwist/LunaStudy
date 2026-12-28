@@ -75,6 +75,10 @@ public static partial class ImageFilter
             described.Length > 0 ? described : NoDescription, origin);
     }
 
+    /// <summary>A description as it is kept with an image.</summary>
+    internal static string Described(string description) =>
+        OneLine(description) is { Length: > 0 } line ? line : NoDescription;
+
     /// <summary>Whether an image that is not taken could not be used, unlike one that is left out for being small.
     /// </summary>
     internal static bool Unusable(byte[] data)

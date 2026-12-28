@@ -33,7 +33,9 @@ public partial class MainWindow : Window
         }));
         services.AddSingleton(new QuestionJobStore(Path.Combine(data, "question-job.json")));
         services.AddSingleton<QuestionRun>();
-        services.AddSingleton(new WebPages());
+        var drawer = new WindowsPdfDrawer();
+        services.AddSingleton<IPdfDrawer>(drawer);
+        services.AddSingleton(new WebPages(drawer: drawer));
         services.AddSingleton<ResearchDraft>();
         View.Services = services.BuildServiceProvider();
 

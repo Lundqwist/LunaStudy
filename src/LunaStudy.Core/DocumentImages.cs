@@ -14,6 +14,9 @@ internal sealed class DocumentImages
 
     public List<SourceImage> All { get; } = [];
 
+    /// <summary>How many more can be kept.</summary>
+    public int Room => MaxImages - All.Count;
+
     /// <summary>The image to show, or null if there is no room for it.</summary>
     public SourceImage? Keep(SourceImage image)
     {

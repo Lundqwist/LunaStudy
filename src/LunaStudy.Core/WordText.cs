@@ -75,6 +75,9 @@ public static partial class WordText
         return null;
     }
 
+    [GeneratedRegex(@"^\s*(Figure|Fig\.|Figur|Bild|Diagram)\s*\d", RegexOptions.IgnoreCase)]
+    private static partial Regex TypedCaption();
+
     [GeneratedRegex(@"^[-+−]?\d+([.,]\d+)?$")]
     private static partial Regex RaisedNumber();
 
@@ -287,11 +290,14 @@ public static partial class WordText
             }
         }
 
-        /// <summary>Whether this is the paragraph that names a picture or table.</summary>
+        /// <summary>Whether this is the paragraph that names a picture or table, by its style or by how it starts.
+        /// </summary>
         private bool IsCaption(OpenXmlElement? paragraph) =>
-            paragraph?.LocalName == "p" && Child(Child(paragraph, "pPr"), "pStyle") is { } style && Value(style, "val") is { } id
-            && styles.TryGetValue(id, out var found) && Child(found, "name") is { } name
-            && string.Equals(Value(name, "val"), "caption", StringComparison.OrdinalIgnoreCase);
+            paragraph?.LocalName == "p"
+            && (TypedCaption().IsMatch(paragraph.InnerText)
+                || Child(Child(paragraph, "pPr"), "pStyle") is { } style && Value(style, "val") is { } id
+                && styles.TryGetValue(id, out var found) && Child(found, "name") is { } name
+                && string.Equals(Value(name, "val"), "caption", StringComparison.OrdinalIgnoreCase));
 
         /// <summary>0 for the top level, or null for body text. Taken from the outline level, since the names of
         /// styles differ between languages.</summary>
