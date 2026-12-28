@@ -252,6 +252,8 @@ public static partial class PdfText
     private static void Paragraphs(List<Row> rows, double paragraphStep, List<Block> blocks)
     {
         var cells = rows.Select(Cells).ToList();
+        rows = [.. rows];
+        JoinHeaders(rows, cells);
         var table = new bool[rows.Count];
         // Rows of a table have cells that start at the same places, which loosely set text does not.
         for (var i = 1; i < rows.Count; i++)
@@ -284,6 +286,67 @@ public static partial class PdfText
             else blocks.Add(new Block(text, false));
             joins = true;
         }
+    }
+
+    /// <summary>Makes one row of a table header whose lines are apart because a cell of it is wrapped: a line with
+    /// every cell and then the rest of some of them, or a cell of two lines with the one-line cells halfway between.
+    /// Only done when the cells start where those of the row below do, the lines are close together and that row is
+    /// set clearly further down.</summary>
+    private static void JoinHeaders(List<Row> rows, List<List<Span>> cells)
+    {
+        for (var below = 2; below < rows.Count; below++)
+        {
+            var columns = cells[below];
+            if (columns.Count < 3 || HeaderStart(below) is not { } start) continue;
+            var header = columns.Select(column =>
+            {
+                var parts = cells[start..below].SelectMany(line => line).Where(part => SameStart(part, column)).ToList();
+                var text = new StringBuilder(parts[0].Text);
+                foreach (var part in parts.Skip(1)) Join(text, part.Text);
+                return parts[0] with { Text = text.ToString(), Right = parts.Max(p => p.Right) };
+            }).ToList();
+            cells[start] = header;
+            cells.RemoveRange(start + 1, below - start - 1);
+            rows.RemoveRange(start + 1, below - start - 1);
+            below = start + 1;
+
+            int? HeaderStart(int end)
+            {
+                var last = end - 1;
+                var from = last;
+                while (from > 0 && Fits(from) && cells[from].Count < columns.Count && Close(from - 1)) from--;
+                var topAligned = from < last && Fits(from) && cells[from].Count == columns.Count;
+                if (!topAligned)
+                {
+                    from = end - 3;
+                    if (from < 0 || !Fits(from) || !Fits(from + 1) || !Fits(last) || !Close(from) || !Close(from + 1))
+                        return null;
+                    var around = Columns(from);
+                    var middle = Columns(from + 1);
+                    if (!around.SetEquals(Columns(last)) || around.Overlaps(middle)
+                        || around.Count + middle.Count != columns.Count)
+                        return null;
+                }
+                var height = rows[from].Baseline - rows[last].Baseline;
+                var step = topAligned ? height / (last - from) : height;
+                if (rows[last].Baseline - rows[end].Baseline < 1.5 * step) return null;
+                // Only the first row of a table: further down it is a cell of the body that is wrapped.
+                for (var i = from - 1; i >= 0 && Fits(i); i--)
+                    if (cells[i].Count > 1)
+                        return null;
+                return from;
+            }
+
+            bool Fits(int line) => Columns(line) is var found && !found.Contains(-1) && found.Count == cells[line].Count;
+
+            HashSet<int> Columns(int line) =>
+                [.. cells[line].Select(part => columns.FindIndex(column => SameStart(part, column)))];
+
+            bool Close(int line) =>
+                rows[line].Baseline - rows[line + 1].Baseline <= 1.35 * Math.Max(rows[line].Size, rows[line + 1].Size);
+        }
+
+        static bool SameStart(Span a, Span b) => Math.Abs(a.Left - b.Left) < 0.3 * a.Size;
     }
 
     /// <summary>The parts of a row that have a wide space between them.</summary>
