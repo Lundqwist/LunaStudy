@@ -16,6 +16,8 @@ public sealed partial class WebPages : IDisposable
     private const string NoAnswer = "The page did not answer.";
     private const string NeedsLogin = "The page needs a login.";
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
+    private const int MaxImages = 100;
+    private const int ImagesAtOnce = 4;
 
     private readonly HttpClient http;
 
@@ -35,6 +37,9 @@ public sealed partial class WebPages : IDisposable
     }
 
     public void Dispose() => http.Dispose();
+
+    /// <summary>How long all the images of one page may take.</summary>
+    public TimeSpan ImageTime { get; init; } = TimeSpan.FromSeconds(90);
 
     /// <summary>An address with a scheme, which "host:port" is not.</summary>
     [GeneratedRegex(@"^[a-z][a-z0-9+.\-]*:(?!\d)", RegexOptions.IgnoreCase)]
@@ -117,7 +122,7 @@ public sealed partial class WebPages : IDisposable
                 if (status == 429) return Failed("The site has had too many requests. Try again later.");
                 if (status >= 500) return Failed($"The site has a problem (error {status}). Try again later.");
                 if (!response.IsSuccessStatusCode) return Failed($"The site did not give the page (error {status}).");
-                return await ReadAsync(origin, at, response.Content, timeout).ConfigureAwait(false);
+                return await ReadAsync(origin, at, response.Content, timeout, cancel).ConfigureAwait(false);
             }
         }
         // Whatever goes wrong with one page, the others are still to be fetched. Android has errors of its own.
@@ -133,7 +138,8 @@ public sealed partial class WebPages : IDisposable
 
     private static bool IsLogin(Uri address) => LoginPage().IsMatch($"{address.Host}{address.AbsolutePath}");
 
-    private static async Task<SourceResult> ReadAsync(string origin, Uri at, HttpContent content, CancellationTokenSource timeout)
+    private async Task<SourceResult> ReadAsync(
+        string origin, Uri at, HttpContent content, CancellationTokenSource timeout, CancellationToken stop)
     {
         SourceResult Failed(string problem) => new(origin, null, problem);
 
@@ -155,16 +161,7 @@ public sealed partial class WebPages : IDisposable
         var tooLarge = pdf ? PdfTooLarge : TooLarge;
         if (content.Headers.ContentLength > MaxSize) return Failed(tooLarge);
 
-        using var stream = await content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
-        var data = new MemoryStream();
-        var buffer = new byte[81920];
-        int read;
-        // Stopped as soon as it is too large, whatever the site said its size was.
-        while ((read = await stream.ReadAsync(buffer, cancel).AsTask().WaitAsync(cancel).ConfigureAwait(false)) > 0)
-        {
-            if (data.Length + read > MaxSize) return Failed(tooLarge);
-            data.Write(buffer, 0, read);
-        }
+        if (await ReadUpToLimitAsync(content, cancel).ConfigureAwait(false) is not { } data) return Failed(tooLarge);
 
         if (pdf)
         {
@@ -188,10 +185,145 @@ public sealed partial class WebPages : IDisposable
             if (!html) return Failed("This type of page cannot be read.");
         }
 
+        const string tooLittle = "The page has almost no text. It may need a login or be built by scripts.";
         var text = TextBytes.Decode(data.ToArray(), content.Headers.ContentType?.CharSet, html);
-        var title = "";
-        if (html) (title, text) = HtmlText.Read(text);
-        return SourceResult.Of(title.Length > 0 ? title : origin, origin, text,
-            tooLittle: "The page has almost no text. It may need a login or be built by scripts.");
+        if (!html) return SourceResult.Of(origin, origin, text, tooLittle: tooLittle);
+
+        // The page has answered. Its images have a time limit of their own.
+        timeout.CancelAfter(Timeout.InfiniteTimeSpan);
+        var page = new HtmlText.Reading(text);
+        var (kept, note) = await ImagesAsync(origin, at, page, stop).ConfigureAwait(false);
+        (var title, text) = page.Read(kept.Of);
+        return SourceResult.Of(title.Length > 0 ? title : origin, origin, text, note, tooLittle, kept.All);
+    }
+
+    /// <summary>All of a page or image, or null if it is larger than the limit.</summary>
+    private static async Task<MemoryStream?> ReadUpToLimitAsync(HttpContent content, CancellationToken cancel)
+    {
+        using var stream = await content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
+        var data = new MemoryStream();
+        var buffer = new byte[81920];
+        int read;
+        // Stopped as soon as it is too large, whatever the site said its size was.
+        while ((read = await stream.ReadAsync(buffer, cancel).AsTask().WaitAsync(cancel).ConfigureAwait(false)) > 0)
+        {
+            if (data.Length + read > MaxSize) return null;
+            data.Write(buffer, 0, read);
+        }
+        return data;
+    }
+
+    private enum Missed { No, Failed, TooLarge, Limit }
+
+    /// <summary>Fetches the images of a page, a few at a time, and tells in the note what did not come along.
+    /// </summary>
+    private async Task<(KeptImages Kept, string? Note)> ImagesAsync(
+        string origin, Uri at, HtmlText.Reading page, CancellationToken cancel)
+    {
+        var start = page.Base is { } written && Uri.TryCreate(at, written, out var based) && IsWeb(based) ? based : at;
+        // Those with the same addresses are fetched once.
+        var wanted = page.Images().GroupBy(i => i.Drawing is null ? string.Join('\n', i.Addresses) : (object)i.Element)
+            .ToList();
+
+        using var time = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        time.CancelAfter(ImageTime);
+        using var turns = new SemaphoreSlim(ImagesAtOnce);
+        long held = 0;
+        var fetched = await Task.WhenAll(wanted.Take(MaxImages).Select(async images =>
+        {
+            var image = images.First();
+            if (image.Drawing is { } drawing) return (images, drawing, origin, Missed.No);
+            try
+            {
+                await turns.WaitAsync(time.Token).ConfigureAwait(false);
+                try
+                {
+                    var missed = Missed.Failed;
+                    foreach (var address in image.Addresses)
+                    {
+                        var (data, from, why) = await ImageAsync(address, start, at, origin, time.Token).ConfigureAwait(false);
+                        // Together no more than a pack can hold.
+                        if (data is not null)
+                            return Interlocked.Add(ref held, data.Length) <= PackFile.MaxUnpackedBytes
+                                ? (images, data, from, Missed.No)
+                                : (images, null, from, Missed.Limit);
+                        missed = why;
+                    }
+                    return (images, null, "", missed);
+                }
+                finally
+                {
+                    turns.Release();
+                }
+            }
+            // The time for the page's images is over.
+            catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+            {
+                return (images, null, "", Missed.Limit);
+            }
+        })).ConfigureAwait(false);
+        cancel.ThrowIfCancellationRequested();
+
+        var kept = new KeptImages();
+        int failed = 0, large = 0, skipped = wanted.Count - fetched.Length;
+        foreach (var (images, data, from, missed) in fetched)
+        {
+            if (missed == Missed.TooLarge) large++;
+            else if (missed == Missed.Limit) skipped++;
+            // What is not an image, or of a kind that cannot be shown.
+            else if (data is null || ImageFilter.Ending(data) is null) failed++;
+            else
+                foreach (var image in images) kept.Add(image, data, from);
+        }
+        List<string> notes = [];
+        if (failed > 0) notes.Add($"{Count(failed)} could not be fetched or shown.");
+        if (large > 0) notes.Add($"{Count(large)} larger than 10 MB.");
+        if (skipped > 0) notes.Add($"{Count(skipped)} skipped: a page's images have limits in number, size and time.");
+        return (kept, notes.Count == 0 ? null : string.Join(' ', notes));
+
+        static string Count(int count) => count == 1 ? "1 image" : $"{count} images";
+    }
+
+    /// <summary>One image of a page, with the same rules as for pages. A problem is told and not thrown, unless the
+    /// time for all images is over.</summary>
+    private async Task<(byte[]? Data, string From, Missed Missed)> ImageAsync(
+        string written, Uri start, Uri page, string origin, CancellationToken cancel)
+    {
+        if (written.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            return KeptImages.FromData(written) is { } inside ? (inside, origin, Missed.No) : (null, "", Missed.Failed);
+        if (!Uri.TryCreate(start, written, out var address) || !IsWeb(address)) return (null, "", Missed.Failed);
+        // As browsers do, a secure page's images are asked for securely.
+        if (page.Scheme == Uri.UriSchemeHttps && address.Scheme == Uri.UriSchemeHttp)
+            address = new UriBuilder(address) { Scheme = Uri.UriSchemeHttps, Port = address.IsDefaultPort ? -1 : address.Port }.Uri;
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        timeout.CancelAfter(Wait);
+        var at = address;
+        try
+        {
+            for (var redirects = 0; redirects <= MaxRedirects; redirects++)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, at);
+                request.Headers.Accept.ParseAdd("image/*");
+                using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
+                    .WaitAsync(timeout.Token).ConfigureAwait(false);
+                if ((int)response.StatusCode is 301 or 302 or 303 or 307 or 308 && response.Headers.Location is { } location)
+                {
+                    var next = new Uri(at, location);
+                    if (!IsWeb(next) || at.Scheme == Uri.UriSchemeHttps && next.Scheme != Uri.UriSchemeHttps) break;
+                    at = next;
+                    continue;
+                }
+                if (!response.IsSuccessStatusCode) break;
+                if (response.Content.Headers.ContentLength > MaxSize
+                    || await ReadUpToLimitAsync(response.Content, timeout.Token).ConfigureAwait(false) is not { } bytes)
+                    return (null, "", Missed.TooLarge);
+                return (bytes.ToArray(), address.AbsoluteUri, Missed.No);
+            }
+        }
+        // Whatever goes wrong with one image, the others are still to be fetched.
+        catch (Exception e) when (e is not OutOfMemoryException) { }
+        cancel.ThrowIfCancellationRequested();
+        return (null, "", Missed.Failed);
     }
 }

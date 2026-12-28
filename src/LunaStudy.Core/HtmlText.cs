@@ -65,13 +65,49 @@ public static partial class HtmlText
     [GeneratedRegex(@"^[-+−]?(\d+([.,]\d+)?|n)$")]
     private static partial Regex Power();
 
-    public static (string Title, string Text) Read(string html)
+    public static (string Title, string Text) Read(string html) => new Reading(html).Read();
+
+    /// <summary>A page that is read twice: first for the images it has, and then for its text with those that are
+    /// kept.</summary>
+    internal sealed class Reading
     {
-        var document = new HtmlParser().ParseDocument(html);
-        var title = Line(document.Title ?? "");
-        var page = new Page(document);
-        if (title.Length == 0 && document.QuerySelector("h1") is { } first) title = page.Inline(first);
-        return document.Body is null ? (title, "") : (title, page.Text(Root(page, document)));
+        private readonly IDocument document;
+        private readonly Page page;
+
+        public Reading(string html)
+        {
+            document = new HtmlParser().ParseDocument(html);
+            page = new Page(document);
+        }
+
+        /// <summary>What relative addresses on the page start from, if it says.</summary>
+        public string? Base => document.QuerySelector("base[href]")?.GetAttribute("href");
+
+        /// <summary>The images in the text that may carry information, in order.</summary>
+        public IReadOnlyList<HtmlImage> Images()
+        {
+            var found = new List<HtmlImage>();
+            var seen = new HashSet<IElement>();
+            Read(element =>
+            {
+                if (seen.Add(element) && HtmlImage.Of(element) is { } image) found.Add(image);
+                return null;
+            });
+            return found;
+        }
+
+        /// <param name="images">Gives the image that is kept for an element, or null. Without one, the element's
+        /// own words are in the text.</param>
+        public (string Title, string Text) Read(Func<IElement, SourceImage?>? images = null)
+        {
+            page.Images = null;
+            var title = Line(document.Title ?? "");
+            if (title.Length == 0 && document.QuerySelector("h1") is { } first) title = page.Inline(first);
+            if (document.Body is null) return (title, "");
+            var root = Root(page, document);
+            page.Images = images;
+            return (title, page.Text(root));
+        }
     }
 
     /// <summary>The only "main", otherwise the only "article", otherwise the whole body.</summary>
@@ -94,6 +130,15 @@ public static partial class HtmlText
 
     private sealed class Page
     {
+        /// <summary>Gives the image that is kept for an element.</summary>
+        public Func<IElement, SourceImage?>? Images { get; set; }
+        /// <summary>Image lines that wait for the end of a paragraph, list, table or the like.</summary>
+        private readonly List<string> pending = [];
+        /// <summary>Above 0 inside what an image line cannot stand in.</summary>
+        private int held;
+        /// <summary>The source lines that wait for the end of a figure, so that its caption comes first.</summary>
+        private List<string>? captioned;
+
         /// <summary>What a button or tab on the page opens. It is content even while it is closed.</summary>
         private readonly HashSet<string> opened;
 
@@ -173,11 +218,29 @@ public static partial class HtmlText
         {
             var blocks = new Writer();
             Children(root, blocks, 0);
+            Release(blocks);
             return string.Join("\n\n", blocks.Done());
         }
 
         /// <summary>The text of an element on one line.</summary>
         public string Inline(IElement element) => Unescape(Line(Text(element)));
+
+        private void Release(Writer to)
+        {
+            if (held > 0 || pending.Count == 0) return;
+            foreach (var block in pending) to.Add(block);
+            pending.Clear();
+        }
+
+        private void Place(SourceImage image, Writer to)
+        {
+            var lines = image.Line;
+            if (captioned is null) lines += "\n" + image.SourceLine;
+            else captioned.Add(image.SourceLine);
+            // It does not cut a sentence in two.
+            if (held == 0 && to.Inline.ToString().All(c => c == Break || char.IsWhiteSpace(c))) to.Add(lines);
+            else pending.Add(lines);
+        }
 
         private void Children(INode node, Writer to, int depth)
         {
@@ -211,7 +274,9 @@ public static partial class HtmlText
                 case "br":
                     to.Inline.Append(Break);
                     return;
-                // Stage 6 wants the address too; this is where images are met.
+                case "img" or "svg" when Images?.Invoke(element) is { } image:
+                    Place(image, to);
+                    return;
                 case "img":
                     if (element.GetAttribute("alt") is { } alt && !string.IsNullOrWhiteSpace(alt))
                         to.Inline.Append(' ').Append(alt).Append(' ');
@@ -249,6 +314,10 @@ public static partial class HtmlText
             }
 
             to.Flush();
+            Release(to);
+            var holds = name is "h1" or "h2" or "h3" or "h4" or "h5" or "h6" or "ul" or "ol" or "menu" or "dir" or "li"
+                or "dl" or "blockquote";
+            if (holds) held++;
             switch (name)
             {
                 case "h1" or "h2" or "h3" or "h4" or "h5" or "h6":
@@ -274,11 +343,24 @@ public static partial class HtmlText
                     foreach (var block in BlocksOf(element, depth))
                         to.Add(string.Join("\n", block.Split('\n').Select(line => $"> {line}".TrimEnd())));
                     break;
-                default:
+                case "figure":
+                    var outer = captioned;
+                    captioned = element.QuerySelector("figcaption") is null ? null : [];
                     Children(element, to, depth);
                     to.Flush();
+                    Release(to);
+                    foreach (var source in captioned ?? [])
+                        if (held == 0) to.Add(source);
+                        else pending.Add(source);
+                    captioned = outer;
+                    break;
+                default:
+                    Children(element, to, depth);
                     break;
             }
+            if (holds) held--;
+            to.Flush();
+            Release(to);
         }
 
         private void List(IElement list, Writer to, int depth)
@@ -414,6 +496,7 @@ public static partial class HtmlText
                 return;
             }
 
+            held++;
             var lines = new List<string>();
             // What cells from rows above cover of the next row, by column.
             var above = new Dictionary<int, (int Rows, string Text)>();
@@ -450,6 +533,7 @@ public static partial class HtmlText
                 if (lines.Count == 1 && (rows[i].All(c => c.LocalName == "th") || rows[i][0].ParentElement?.ParentElement?.LocalName == "thead"))
                     lines.Add($"|{string.Concat(Enumerable.Repeat(" --- |", row.Count))}");
             }
+            held--;
             to.Add(string.Join("\n", lines));
         }
 
