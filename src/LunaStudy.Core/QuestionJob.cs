@@ -45,6 +45,8 @@ public sealed class QuestionJob
     private const int PerRound = 4;
     private const int PerImage = 4;
     private const int PerImageRound = 2;
+    /// <summary>The rounds in a row without a new question after which an image is left.</summary>
+    private const int EmptyRounds = 2;
     internal const int PartSize = 2000;
     /// <summary>The times a statement is tried in a pass before it is left for the next.</summary>
     private const int Tries = 2;
@@ -289,7 +291,7 @@ public sealed class QuestionJob
             statement.Done = ++statement.Tries >= Tries;
     }
 
-    /// <summary>Asks about one image, a few questions at a time, until a round gives nothing new.</summary>
+    /// <summary>Asks about one image, a few questions at a time, until two rounds in a row give nothing new.</summary>
     private async Task ImageAsync(
         ILanguageModel model, string imageModel, ImageState image, Random random, CancellationToken cancel)
     {
@@ -303,16 +305,16 @@ public sealed class QuestionJob
         var generator = new QuestionGenerator(model, imageModel);
         try
         {
-            int before;
-            do
+            var empty = 0;
+            while (empty < EmptyRounds && image.Questions.Count < PerImage)
             {
-                before = image.Questions.Count;
-                if (before >= PerImage) break;
-                await generator.WriteForImageAsync(
+                var before = image.Questions.Count;
+                var facts = await generator.WriteForImageAsync(
                     image.Domain, image.Topic, image.Text, source, data.Bytes,
                     Math.Min(PerImageRound, PerImage - before), image.Questions, image.Questions.Add, random, cancel);
+                if (!facts) break;
+                empty = image.Questions.Count > before ? 0 : empty + 1;
             }
-            while (image.Questions.Count > before);
         }
         catch (HttpRequestException)
         {
