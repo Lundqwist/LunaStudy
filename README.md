@@ -89,3 +89,8 @@ with Microsoft.
 
 Copyright (c) 2026 Bjarne Lundqwist. All rights reserved, including the logo.
 The Raleway font is under the SIL Open Font License ([OFL.txt](src/LunaStudy.UI/wwwroot/fonts/OFL.txt)).
+
+Libraries used:
+
+- [PdfPig](https://www.nuget.org/packages/PdfPig) reads PDF files: Apache License 2.0.
+- [Open XML SDK](https://www.nuget.org/packages/DocumentFormat.OpenXml) reads Word files: MIT License.
