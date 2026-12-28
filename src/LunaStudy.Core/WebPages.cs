@@ -304,31 +304,41 @@ public sealed partial class WebPages : IDisposable
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeout.CancelAfter(Wait);
-        var at = address;
-        try
+        for (var again = false; ; again = true)
         {
-            for (var redirects = 0; redirects <= MaxRedirects; redirects++)
+            var at = address;
+            try
             {
-                using var request = new HttpRequestMessage(HttpMethod.Get, at);
-                request.Headers.Accept.ParseAdd("image/*");
-                using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
-                    .WaitAsync(timeout.Token).ConfigureAwait(false);
-                if ((int)response.StatusCode is 301 or 302 or 303 or 307 or 308 && response.Headers.Location is { } location)
+                for (var redirects = 0; redirects <= MaxRedirects; redirects++)
                 {
-                    var next = new Uri(at, location);
-                    if (!IsWeb(next) || at.Scheme == Uri.UriSchemeHttps && next.Scheme != Uri.UriSchemeHttps) break;
-                    at = next;
-                    continue;
+                    using var request = new HttpRequestMessage(HttpMethod.Get, at);
+                    request.Headers.Accept.ParseAdd("image/*");
+                    using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
+                        .WaitAsync(timeout.Token).ConfigureAwait(false);
+                    if ((int)response.StatusCode is 301 or 302 or 303 or 307 or 308 && response.Headers.Location is { } location)
+                    {
+                        var next = new Uri(at, location);
+                        if (!IsWeb(next) || at.Scheme == Uri.UriSchemeHttps && next.Scheme != Uri.UriSchemeHttps)
+                            return (null, "", Missed.Failed);
+                        at = next;
+                        continue;
+                    }
+                    if (!response.IsSuccessStatusCode) return (null, "", Missed.Failed);
+                    if (response.Content.Headers.ContentLength > MaxSize
+                        || await ReadUpToLimitAsync(response.Content, timeout.Token).ConfigureAwait(false) is not { } bytes)
+                        return (null, "", Missed.TooLarge);
+                    return (bytes.ToArray(), address.AbsoluteUri, Missed.No);
                 }
-                if (!response.IsSuccessStatusCode) break;
-                if (response.Content.Headers.ContentLength > MaxSize
-                    || await ReadUpToLimitAsync(response.Content, timeout.Token).ConfigureAwait(false) is not { } bytes)
-                    return (null, "", Missed.TooLarge);
-                return (bytes.ToArray(), address.AbsoluteUri, Missed.No);
+                break;
+            }
+            // A connection can be dropped by chance, above all one that is used again: one more try.
+            catch (Exception e) when (!again && e is (HttpRequestException or IOException) && !timeout.IsCancellationRequested) { }
+            // Whatever goes wrong with one image, the others are still to be fetched.
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                break;
             }
         }
-        // Whatever goes wrong with one image, the others are still to be fetched.
-        catch (Exception e) when (e is not OutOfMemoryException) { }
         cancel.ThrowIfCancellationRequested();
         return (null, "", Missed.Failed);
     }

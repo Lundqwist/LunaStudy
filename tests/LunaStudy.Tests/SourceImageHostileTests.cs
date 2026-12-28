@@ -220,7 +220,9 @@ public class SourceImageHostileTests
         Assert.Equal(["E", "F"], result.Source!.Images.Select(i => i.Description));
         Assert.Equal("4 images could not be fetched or shown.", result.Note);
         Assert.Equal(["https://example.com/404.png", "https://example.com/e.png", "https://example.com/f.png",
-            "https://example.com/page", "https://example.com/throws.png"], web.Asked.Order(StringComparer.Ordinal));
+            "https://example.com/page",
+            // Asked for once more, since the connection failed.
+            "https://example.com/throws.png", "https://example.com/throws.png"], web.Asked.Order(StringComparer.Ordinal));
     }
 
     [Theory]

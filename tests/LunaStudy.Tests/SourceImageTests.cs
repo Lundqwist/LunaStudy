@@ -279,6 +279,32 @@ public sealed class SourceImageTests : IDisposable
         Assert.Equal($"{Long}\n\nBetween.", bare.Text);
     }
 
+    [Theory]
+    [InlineData(1, 2, true)]
+    [InlineData(9, 2, false)]
+    public async Task AnImageIsAskedForOnceMoreWhenTheConnectionIsDropped(int drops, int asked, bool comes)
+    {
+        var web = new Pictures.Web(Pictures.Html("<img src='a.png' alt='A chart'>"))
+        {
+            Answer = (_, _) => drops-- > 0 ? throw new HttpRequestException("Dropped") : Task.FromResult<HttpResponseMessage?>(null),
+        };
+        var result = await Pictures.Fetch(web);
+        Assert.Equal(comes ? 1 : 0, result.Source!.Images.Count);
+        Assert.Equal(comes ? null : "1 image could not be fetched or shown.", result.Note);
+        Assert.Equal(asked, web.Asked.Count(a => a.EndsWith("a.png")));
+    }
+
+    [Fact]
+    public async Task AnImageThatIsNotThereIsAskedForOnce()
+    {
+        var web = new Pictures.Web(Pictures.Html("<img src='a.png' alt='A chart'>"))
+        {
+            Answer = (_, _) => Task.FromResult<HttpResponseMessage?>(Pictures.Status(404)),
+        };
+        Assert.Equal("1 image could not be fetched or shown.", (await Pictures.Fetch(web)).Note);
+        Assert.Single(web.Asked, a => a.EndsWith("a.png"));
+    }
+
     // ---- The user's own files ----
 
     private static SourceResult Read(string name, string content, params (string Name, byte[] Data)[] images) =>
