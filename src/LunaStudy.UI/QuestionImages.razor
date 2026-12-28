@@ -17,7 +17,16 @@
         }
         @if (description.Length > 0)
         {
-            <figcaption class="muted small">@description</figcaption>
+            <figcaption class="muted small">
+                @if (Caption is null)
+                {
+                    @description
+                }
+                else
+                {
+                    @Caption
+                }
+            </figcaption>
         }
     </figure>
 }
@@ -27,6 +36,8 @@
 @code {
     [Parameter, EditorRequired] public required Pack Pack { get; set; }
     [Parameter, EditorRequired] public required List<PackImage> Images { get; set; }
+    /// <summary>Shows the description under an image in its own way, when there is only one image.</summary>
+    [Parameter] public RenderFragment? Caption { get; set; }
 
     private sealed class Item(PackImage image, string? source)
     {

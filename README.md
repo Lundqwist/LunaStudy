@@ -20,6 +20,13 @@ A small study program for Windows and Android for certification exams, starting 
 - Questions can be based on graphs and pictures. Tap or click one, or press Enter on it, to enlarge it; Esc or
   "Close" goes back.
 
+## Reading the notes
+
+"Read the notes" on the start screen shows the notes of the chosen research: the introduction, then each topic of
+the exam areas, with "Previous" and "Next". The search field finds words in all the notes and topic names, whether
+written with capitals or not, and marks them in the topic you open. A very long topic shows a part at a time.
+Finished questions are not shown there. Links open in your browser, and images can be enlarged.
+
 ## Fresh questions with Ollama (optional)
 
 1. Install [Ollama](https://ollama.com/download) and start it.

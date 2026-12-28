@@ -197,6 +197,41 @@ th:not(:first-child), td:not(:first-child) { text-align: right; }
 
 code { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; background: var(--navy-deep); padding: 0.1em 0.4em; border-radius: 3px; user-select: all; }
 
+/* The notes. Wide tables and code scroll inside themselves, never the page. */
+.notes, .notes .note-block { overflow-wrap: anywhere; min-width: 0; }
+.notes button { min-height: 44px; min-width: 44px; }
+.notes h1 { margin-top: 1rem; }
+.notes-area { margin: 1rem 0 0; }
+.notes-area + h1 { margin-top: 0; }
+.notes-search { margin-bottom: 1.25rem; }
+.notes-search input { min-height: 44px; }
+.note-list { list-style: none; padding: 0; margin: 0 0 1.25rem; }
+.note-list li { margin-bottom: 0.5rem; }
+.note-list button {
+  display: grid; width: 100%; text-align: left; color: var(--text);
+  background: var(--panel); border-color: var(--navy-light); padding: 0.6rem 1rem;
+}
+.note-list button:hover:not(:disabled) { background: var(--panel); color: var(--text); border-color: var(--gold); }
+.note-title { color: var(--gold); }
+.note-nav { margin: 0 0 0.5rem; }
+.note-nav button { padding: 0.5rem 0.9rem; }
+.note-block + .note-nav, .note-block ~ .row { margin-top: 1.5rem; }
+.note-block p, .note-block pre, .note-table { margin: 0 0 0.9rem; }
+.note-block h2 { margin-top: 1.5rem; }
+.note-block h3 { font-size: 1.15rem; margin: 1.25rem 0 0.5rem; }
+.note-item { display: flex; gap: 0.6rem; margin: 0 0 0.35rem; padding-left: calc(var(--level) * 1.5rem); }
+.note-item > div { flex: 1; min-width: 0; }
+.note-marker { flex: none; min-width: 1rem; color: var(--gold); }
+.notes pre { overflow-x: auto; padding: 0.75rem 1rem; background: var(--navy); border: 1px solid var(--navy-light); border-radius: 4px; }
+.notes pre code { background: none; padding: 0; }
+.notes code { user-select: text; }
+.note-table { overflow-x: auto; }
+.note-table table { width: auto; min-width: 100%; }
+/* Wide enough to read, so that a table of many columns scrolls instead. */
+.note-table td, .note-table th { min-width: 7rem; vertical-align: top; overflow-wrap: break-word; }
+.notes th:not(:first-child), .notes td:not(:first-child) { text-align: left; }
+mark { background: var(--gold-soft); color: var(--navy-deep); border-radius: 2px; }
+
 #blazor-error-ui {
   display: none; position: fixed; left: 0; right: 0; bottom: 0; padding: 1rem;
   background: var(--wrong); color: var(--navy-deep); text-align: center; font-weight: 500;

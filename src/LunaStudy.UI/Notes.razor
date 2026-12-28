@@ -1,0 +1,299 @@
+@using Microsoft.AspNetCore.Components.Rendering
+@using Microsoft.JSInterop
+@implements IDisposable
+@inject IDevice Device
+@inject IJSRuntime JS
+@inject BackButton BackButton
+
+@* The notes of a research, to read and search. Its finished questions are never shown. *@
+
+<div class="notes">
+    @if (current is { } open)
+    {
+        var section = book.Sections[open];
+        @Navigation(open)
+        @if (section.Area.Length > 0)
+        {
+            <p class="muted small notes-area">@section.Area</p>
+        }
+        <h1 id="note-heading" tabindex="-1">@Marked(section.Title)</h1>
+
+        @if (firstPiece > 0)
+        {
+            <div class="row"><button @onclick="ShowEarlier">Show earlier</button></div>
+        }
+        @for (var i = section.Pieces[firstPiece]; i < section.EndOf(lastPiece); i++)
+        {
+            <div class="note-block" id="@($"note-block-{i}")" tabindex="-1" @key="(open, i)">@Block(section.Blocks[i])</div>
+        }
+        @if (lastPiece < section.Pieces.Count - 1)
+        {
+            <div class="row"><button class="primary" @onclick="ShowMore">Show more</button></div>
+        }
+
+        @Navigation(open)
+    }
+    else
+    {
+        <div class="row"><button @onclick="OnBack">Back</button></div>
+        <h1 id="note-heading" tabindex="-1">@Pack.Title</h1>
+        <label class="field notes-search">Search the notes
+            <input type="search" value="@query" @oninput="Search" />
+        </label>
+
+        @if (words.Count > 0)
+        {
+            <p class="muted" role="status">@(hits.Count == 0 ? "Not found in the notes." : hits.Count == 1 ? "Found in 1 part." : $"Found in {hits.Count} parts.")</p>
+            <ul class="note-list">
+                @foreach (var hit in hits)
+                {
+                    var found = book.Sections[hit.Section];
+                    <li @key="hit.Section">
+                        <button type="button" id="@($"note-entry-{hit.Section}")" @onclick="@(() => OpenAsync(hit.Section, hit.Block))">
+                            <span class="note-title">@Marked(found.Title)</span>
+                            @if (found.Area.Length > 0)
+                            {
+                                <span class="muted small">@found.Area</span>
+                            }
+                            <span class="note-snippet small">@Marked(hit.Snippet)</span>
+                        </button>
+                    </li>
+                }
+            </ul>
+        }
+        else
+        {
+            @foreach (var area in areas)
+            {
+                @if (area.Key.Length > 0)
+                {
+                    <h2>@area.Key</h2>
+                }
+                <ul class="note-list">
+                    @foreach (var i in area)
+                    {
+                        <li>
+                            <button type="button" id="@($"note-entry-{i}")" @onclick="@(() => OpenAsync(i, -1))">@book.Sections[i].Title</button>
+                        </li>
+                    }
+                </ul>
+            }
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public required Pack Pack { get; set; }
+    [Parameter] public EventCallback OnBack { get; set; }
+
+    private NoteBook book = null!;
+    private Pack? loadedPack;
+    /// <summary>The places of the sections, by exam area.</summary>
+    private List<IGrouping<string, int>> areas = [];
+
+    private string query = "";
+    private List<string> words = [];
+    private List<NoteHit> hits = [];
+
+    /// <summary>The section that is open, or null while the contents or what was found is shown.</summary>
+    private int? current;
+    private int firstPiece, lastPiece;
+
+    /// <summary>Where the list was left.</summary>
+    private int leftEntry;
+    private double leftAt;
+
+    /// <summary>What to move to once it is drawn.</summary>
+    private (string Id, string How, double At)? move = ("note-heading", "top", 0);
+
+    // One list for each image, so that it is read only once while it is shown.
+    private readonly Dictionary<NoteImage, List<PackImage>> images = [];
+
+    protected override void OnInitialized() => BackButton.Add(CloseOnBack);
+
+    public void Dispose() => BackButton.Remove(CloseOnBack);
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(Pack, loadedPack)) return;
+        loadedPack = Pack;
+        book = new NoteBook(Pack);
+        areas = Enumerable.Range(0, book.Sections.Count).GroupBy(i => book.Sections[i].Area).ToList();
+        current = null;
+        query = "";
+        words = [];
+        hits = [];
+        images.Clear();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (move is not var (id, how, at)) return;
+        move = null;
+        await JS.InvokeVoidAsync("lunaStudy.moveTo", id, how, at);
+    }
+
+    private void Search(ChangeEventArgs e)
+    {
+        query = (string?)e.Value ?? "";
+        words = NoteBook.Words(query);
+        hits = book.Search(words);
+    }
+
+    /// <summary>Opens from the list, at the first hit if it has one.</summary>
+    private async Task OpenAsync(int section, int block)
+    {
+        leftEntry = section;
+        leftAt = await JS.InvokeAsync<double>("lunaStudy.scrolled");
+        Show(section, block);
+    }
+
+    private void Show(int section, int block)
+    {
+        current = section;
+        images.Clear();
+        firstPiece = lastPiece = block < 0 ? 0 : book.Sections[section].PieceOf(block);
+        move = block < 0 ? ("note-heading", "top", 0) : ($"note-block-{block}", "hit", 0);
+    }
+
+    private void ShowList()
+    {
+        current = null;
+        images.Clear();
+        move = ($"note-entry-{leftEntry}", "back", leftAt);
+    }
+
+    private bool CloseOnBack()
+    {
+        if (current is null) return false;
+        ShowList();
+        StateHasChanged();
+        return true;
+    }
+
+    private void ShowMore()
+    {
+        lastPiece++;
+        move = ($"note-block-{book.Sections[current!.Value].Pieces[lastPiece]}", "stay", 0);
+    }
+
+    private void ShowEarlier()
+    {
+        firstPiece--;
+        move = ($"note-block-{book.Sections[current!.Value].Pieces[firstPiece]}", "start", 0);
+    }
+
+    private RenderFragment Navigation(int open) => @<nav class="row note-nav" aria-label="Notes">
+        <button type="button" @onclick="ShowList">@(words.Count > 0 ? "Search results" : "Contents")</button>
+        <button type="button" disabled="@(open == 0)" @onclick="@(() => Show(open - 1, -1))">Previous</button>
+        <button type="button" disabled="@(open == book.Sections.Count - 1)" @onclick="@(() => Show(open + 1, -1))">Next</button>
+    </nav>;
+
+    private RenderFragment Block(NoteBlock block) => block switch
+    {
+        NoteParagraph p => @<p>@Text(p.Text)</p>,
+        NoteHeading h => h.Level <= 2 ? @<h2>@Text(h.Text)</h2> : @<h3>@Text(h.Text)</h3>,
+        NoteItem item => @<div class="note-item" style="@($"--level:{Math.Min(item.Level, 6)}")">
+            <span class="note-marker">@item.Marker</span><div>@Text(item.Text)</div>
+        </div>,
+        NoteTerm term => @<p class="note-term">@Text(term.Text)</p>,
+        NoteCode listing => @<text>
+            @if (listing.Language.Length > 0)
+            {
+                <span class="muted small">@listing.Language</span>
+            }
+            <pre tabindex="0"><code>@Text(listing.Text, plain: true)</code></pre>
+        </text>,
+        NoteTable table => @<div class="note-table" tabindex="0">
+            <table>
+                @for (var r = 0; r < table.Rows.Count; r++)
+                {
+                    <tr>
+                        @foreach (var cell in table.Rows[r])
+                        {
+                            if (table.Header && r == 0)
+                            {
+                                <th>@Text(cell)</th>
+                            }
+                            else
+                            {
+                                <td>@Text(cell)</td>
+                            }
+                        }
+                    </tr>
+                }
+            </table>
+        </div>,
+        NoteImage { Image: { } image } shown => @<QuestionImages Pack="Pack" Images="ListOf(shown, image)">
+            <Caption>@Marked(shown.Description)</Caption>
+        </QuestionImages>,
+        NoteImage missing => @<figure class="question-image">
+            <p class="missing">The image is missing</p>
+            @if (missing.Description.Length > 0)
+            {
+                <figcaption class="muted small">@Marked(missing.Description)</figcaption>
+            }
+        </figure>,
+        _ => throw new InvalidOperationException(),
+    };
+
+    private List<PackImage> ListOf(NoteImage block, PackImage image) =>
+        images.TryGetValue(block, out var list) ? list : images[block] = [image];
+
+    private RenderFragment Marked(string text) => Text([new NoteSpan(text)]);
+
+    /// <summary>Text from the notes. It is only ever added as text, never as markup.</summary>
+    /// <param name="plain">Leaves out how it is written, as within a code block.</param>
+    private RenderFragment Text(IReadOnlyList<NoteSpan> spans, bool plain = false) => builder =>
+    {
+        var parts = NoteBook.Mark(spans, words);
+        for (var i = 0; i < parts.Count;)
+        {
+            var link = parts[i].Span.Link;
+            var end = i + 1;
+            while (end < parts.Count && parts[end].Span.Link == link) end++;
+            builder.OpenRegion(0);
+            if (link is not null)
+            {
+                builder.OpenElement(0, "a");
+                builder.AddAttribute(1, "href", link);
+                builder.AddAttribute(2, "title", link);
+                builder.AddAttribute(3, "onclick", EventCallback.Factory.Create<MouseEventArgs>(this, () => Device.OpenLinkAsync(link)));
+                builder.AddEventPreventDefaultAttribute(4, "onclick", true);
+            }
+            while (i < end)
+            {
+                var style = plain ? NoteStyle.None : parts[i].Span.Style;
+                builder.OpenRegion(5);
+                Open(builder, style.HasFlag(NoteStyle.Bold), 0, "strong");
+                Open(builder, style.HasFlag(NoteStyle.Italic), 1, "em");
+                Open(builder, style.HasFlag(NoteStyle.Code), 2, "code");
+                // The parts written the same way, with and without a hit.
+                for (; i < end && (plain || parts[i].Span.Style == style); i++)
+                {
+                    builder.OpenRegion(3);
+                    Open(builder, parts[i].Hit, 0, "mark");
+                    builder.AddContent(1, parts[i].Span.Text);
+                    Close(builder, parts[i].Hit);
+                    builder.CloseRegion();
+                }
+                Close(builder, style.HasFlag(NoteStyle.Code));
+                Close(builder, style.HasFlag(NoteStyle.Italic));
+                Close(builder, style.HasFlag(NoteStyle.Bold));
+                builder.CloseRegion();
+            }
+            if (link is not null) builder.CloseElement();
+            builder.CloseRegion();
+        }
+
+        static void Open(RenderTreeBuilder builder, bool wanted, int at, string element)
+        {
+            if (wanted) builder.OpenElement(at, element);
+        }
+
+        static void Close(RenderTreeBuilder builder, bool wanted)
+        {
+            if (wanted) builder.CloseElement();
+        }
+    };
+}

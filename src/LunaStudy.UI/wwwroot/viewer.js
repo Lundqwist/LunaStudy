@@ -3,6 +3,17 @@ window.lunaStudy = {
   showModal: dialog => dialog.showModal(),
   // The enlarged width of an image shown to fit: its own, but at least twice what is shown.
   largerWidth: image => Math.max(image.naturalWidth, 2 * image.clientWidth),
+  scrolled: () => scrollY,
+  // Moves the focus in the notes, and the page with it.
+  moveTo: (id, how, at) => {
+    const element = document.getElementById(id);
+    if (how === 'top' || how === 'back') scrollTo(0, how === 'top' ? 0 : at);
+    if (!element) return;
+    element.focus({ preventScroll: true });
+    if (how === 'hit') (element.querySelector('mark') ?? element).scrollIntoView({ block: 'center' });
+    else if (how === 'start') element.scrollIntoView({ block: 'start' });
+    else if (how === 'back') element.scrollIntoView({ block: 'nearest' });
+  },
 };
 
 // A finger pans the larger image by scrolling it. A mouse cannot, so its dragging is done here.
