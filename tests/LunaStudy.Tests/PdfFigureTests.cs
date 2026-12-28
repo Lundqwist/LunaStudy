@@ -124,6 +124,23 @@ public class PdfFigureTests
     }
 
     [Fact]
+    public void Graph_under_a_table_called_a_figure_keeps_its_own_caption()
+    {
+        // As in OpenIntro Statistics: a table of counts with a "Figure" caption, and a graph right under it.
+        var content = Body
+            + "100 660 m 500 660 l S 100 642 m 500 642 l S 100 624 m 500 624 l S\n"
+            + Text(105, 648, "Rate") + Text(200, 648, "5-7") + Text(300, 648, "7-10") + Text(400, 648, "10-12")
+            + Text(105, 630, "Count") + Text(200, 630, "11") + Text(300, 630, "15") + Text(400, 630, "8")
+            + Text(200, 605, "Figure 1: Counts for the binned data.")
+            + LineGraph + Text(250, 285, "Interest rate")
+            + Text(200, 260, "Figure 2: A histogram of the data.");
+
+        var result = Read(Pdf(content), new Drawer());
+
+        Assert.Equal("Figure 2: A histogram of the data.", Assert.Single(result.Source!.Images).Description);
+    }
+
+    [Fact]
     public void Scatter_graph_of_dots_is_drawn()
     {
         var content = new StringBuilder(Body + "60 300 m 460 300 l S 60 300 m 60 600 l S\n");
