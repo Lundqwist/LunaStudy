@@ -910,7 +910,7 @@
             data.Packs.TryAdd(added.Title, kept);
         Change(s => s.Pack = added.Title);
         LoadPacks(added.Title);
-        message = LoadReport.Loaded(added, data.Settings.QuestionsPerSession, CanMakeQuestions,
+        message = LoadReport.Loaded(added, data.Settings.QuestionsPerSession, CanMakeQuestions && data.Settings.UseOllama,
             CanMakeQuestions && Run.Job is null && HasNotes);
     }
 
