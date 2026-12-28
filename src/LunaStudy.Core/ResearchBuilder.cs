@@ -9,9 +9,6 @@ public static partial class ResearchBuilder
 {
     /// <summary>How long a part of a text without headings is at most.</summary>
     private const int PartLength = 6000;
-    /// <summary>The characters, spaces not counted, for each step of an area's weight.</summary>
-    private const int CharactersPerWeight = 100;
-
     [GeneratedRegex(@"^ {0,3}(?<marks>#{1,6})[ \t]+(?<text>.*?)([ \t]+#+)?[ \t]*$")]
     private static partial Regex Heading();
 
@@ -34,13 +31,15 @@ public static partial class ResearchBuilder
         var areaNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var topicNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var intro = new StringBuilder();
+        var total = Math.Max(1, sources.Sum(Characters));
         foreach (var (source, sections) in areas)
         {
             var origin = OneLine(source.Origin);
             var domain = new Domain
             {
                 Name = Unused(areaNames, NameOf(source)),
-                Weight = Math.Max(1, Math.Round(source.Text.Count(c => !char.IsWhiteSpace(c)) / (double)CharactersPerWeight)),
+                // Its share of all the text in percent, as the file shows it. A very short one still gets questions.
+                Weight = Math.Max(1, Math.Round(100.0 * Characters(source) / total, 1)),
             };
             pack.Domains.Add(domain);
             intro.Append($"- {domain.Name}: {origin}\n");
@@ -64,6 +63,9 @@ public static partial class ResearchBuilder
         // Read as the saved file will be, so that terms and everything else are the same after a reload.
         return ResearchParser.Parse(ResearchWriter.Write(pack));
     }
+
+    /// <summary>The length of a source, spaces not counted.</summary>
+    private static long Characters(SourceText source) => source.Text.Count(c => !char.IsWhiteSpace(c));
 
     private static string NameOf(SourceText source) =>
         OneLine(source.Name) is { Length: > 0 } name ? name

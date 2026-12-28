@@ -50,6 +50,21 @@
     <div class="panel notice lines" role="status">@note</div>
 }
 
+@* Above the sources, so that it is in view however many there are. *@
+@if (reading is not null)
+{
+    <div class="panel" role="status" tabindex="-1" @ref="progressPanel">
+        <p>@(now is { } at ? $"Reading {at.Number} of {at.Count}: {at.Origin}" : "Reading...")</p>
+        @if (now is { } done)
+        {
+            <div class="bar"><div style="width:@(100 * (done.Number - 1) / done.Count)%"></div></div>
+        }
+        <div class="row">
+            <button disabled="@reading.IsCancellationRequested" @onclick="Stop">Stop</button>
+        </div>
+    </div>
+}
+
 @if (Draft.Sources.Count > 0)
 {
     <h2 tabindex="-1" @ref="heading">Sources</h2>
@@ -83,20 +98,7 @@
     </ul>
 }
 
-@if (reading is not null)
-{
-    <div class="panel" role="status">
-        <p>@(now is { } at ? $"Reading {at.Number} of {at.Count}: {at.Origin}" : "Reading...")</p>
-        @if (now is { } done)
-        {
-            <div class="bar"><div style="width:@(100 * (done.Number - 1) / done.Count)%"></div></div>
-        }
-        <div class="row">
-            <button disabled="@reading.IsCancellationRequested" @onclick="Stop">Stop</button>
-        </div>
-    </div>
-}
-else
+@if (reading is null)
 {
     var texts = Draft.Texts.Count;
     var unread = Draft.Unread > 0 || !string.IsNullOrWhiteSpace(Draft.NewAddresses);
@@ -174,6 +176,8 @@ else
     private bool building;
     private string? note;
     private ElementReference heading;
+    private ElementReference progressPanel;
+    private bool showProgress;
     private bool showSources;
 
     private bool Locked => reading is not null || picking || building || Busy;
@@ -225,6 +229,7 @@ else
         if (Locked) return;
         note = Already(Draft.AddAddresses());
         now = null;
+        showProgress = true;
         using var source = reading = new CancellationTokenSource();
         var progress = new Progress<(int, int, string)>(at => { now = at; StateHasChanged(); });
         try
@@ -265,6 +270,12 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        // Shows how far it has got and the way to stop, which may be outside a small window.
+        if (showProgress && reading is not null)
+        {
+            showProgress = false;
+            await progressPanel.FocusAsync();
+        }
         // Brings the list into view after reading, however small the window is.
         if (showSources && Draft.Sources.Count > 0)
         {

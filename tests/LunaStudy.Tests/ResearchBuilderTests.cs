@@ -84,11 +84,14 @@ public class ResearchBuilderTests
     }
 
     [Fact]
-    public void Weight_follows_the_length_and_is_at_least_one()
+    public void Weight_is_the_percentage_of_the_text_and_at_least_one()
     {
         var pack = Build(Source("Tiny", "a"), Source("Empty", ""), Source("Big", new string('a', 1000) + new string(' ', 5000)));
 
-        Assert.Equal([1, 1, 10], pack.Domains.Select(d => d.Weight));
+        Assert.Equal([1, 1, 99.9], pack.Domains.Select(d => d.Weight));
+
+        pack = Build(Source("A", new string('a', 60_000)), Source("B", new string('b', 20_000)));
+        Assert.Equal([75, 25], pack.Domains.Select(d => d.Weight));
     }
 
     [Fact]

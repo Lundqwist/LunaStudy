@@ -32,4 +32,12 @@ window.lunaStudy = {
     if (drag?.moved && e.target === drag.image) e.stopPropagation();
     drag = null;
   }, true);
+
+  // Turning a tablet with its keyboard open can leave the field one types in outside the part that shows.
+  const showField = () => requestAnimationFrame(() => {
+    const field = document.activeElement;
+    if (field?.matches('input, textarea')) field.scrollIntoView({ block: 'nearest' });
+  });
+  addEventListener('resize', showField);
+  visualViewport?.addEventListener('resize', showField);
 })();
