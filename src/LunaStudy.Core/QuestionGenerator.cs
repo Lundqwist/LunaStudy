@@ -25,7 +25,8 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
         A wrong option must not also do the job: no sibling tool or service that does the same, no broader term
         that covers the correct answer, and no former name of the correct answer.
         State in the question the condition that decides the answer, so that only one option meets it.
-        The question must not contain the wording of the correct answer.
+        The question must not contain the wording of the correct answer. A word of the correct answer may only be in the
+        question if a wrong answer has that word too: use other words for it.
         Ask about understanding, often with a short realistic scenario. Do not mention "the notes".
         A line such as "[Image: ...]" only says that a picture is there. Never ask about pictures.
         "why" says in one or two sentences why that wrong answer does not solve the question. State only what the
@@ -145,7 +146,8 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
     /// <summary>Asks for one question on each of the statements, and checks what comes back against the whole part.
     /// </summary>
     /// <param name="chunk">The part of the notes the statements are from.</param>
-    /// <param name="statements">Each with the questions it already has.</param>
+    /// <param name="statements">Each with the questions it already has, and the words an earlier try gave its answer
+    /// away with, or empty.</param>
     /// <param name="kind">A line on what kind of question to write.</param>
     /// <param name="named">Whether each question is to ask what is true of a named thing, the name given first.</param>
     /// <param name="known">Questions that may not be repeated, in the same or in other words. A repeat is not checked.
@@ -154,11 +156,13 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
     /// questions are kept.</param>
     /// <param name="keep">Told the index of a statement, its question and what it adds to <paramref name="given"/> as
     /// soon as it has passed, so that a cancel loses none.</param>
+    /// <param name="gaveAway">Told the index of a statement and the words its question gave the answer away with.
+    /// </param>
     internal async Task WriteForStatementsAsync(
         string domain, string topic, string chunk,
-        IReadOnlyList<(string Text, IReadOnlyList<Question> Asked)> statements, string kind, bool named,
-        IEnumerable<Question> known, IEnumerable<Given> given, Action<int, Question, Given> keep, Random random,
-        CancellationToken cancel)
+        IReadOnlyList<(string Text, IReadOnlyList<Question> Asked, string Avoid)> statements, string kind, bool named,
+        IEnumerable<Question> known, IEnumerable<Given> given, Action<int, Question, Given> keep,
+        Action<int, string> gaveAway, Random random, CancellationToken cancel)
     {
         var prompt = new StringBuilder()
             .AppendLine($"Write {statements.Count} questions about \"{topic}\" ({domain}), one for each numbered " +
@@ -168,9 +172,11 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
             .AppendLine(kind)
             .AppendLine().AppendLine("Notes:").AppendLine(chunk)
             .AppendLine().AppendLine("Statements:");
-        foreach (var (i, (text, asked)) in statements.Index())
+        foreach (var (i, (text, asked, avoid)) in statements.Index())
         {
             prompt.AppendLine($"{i + 1}. {text}");
+            if (avoid.Length > 0)
+                prompt.AppendLine($"   Do not use these words in the question, since they give the answer away: {avoid}.");
             if (asked.Count == 0) continue;
             prompt.AppendLine("   Already asked on this statement. Do not ask any of these again in other words:");
             foreach (var q in asked)
@@ -187,9 +193,15 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
             if (ToQuestion(d, domain, topic, Unmarked(statements[i].Text)) is not { } q) continue;
             var name = named ? OneLine(d.Name) : "";
             if (named && !AsksAbout(q, name)) continue;
+            if (EchoedWords(q, domain) is { Count: > 0 } echoed)
+            {
+                gaveAway(i, string.Join(", ", echoed));
+                continue;
+            }
             // The first option of a new question is the correct one.
             var answer = new Given(name, q.Options[0].Text);
-            if (AsksForFact().IsMatch(q.Text) || StandsOut(q) || IsRepeat(q, known) || given.Any(earlier => SameAgain(answer, earlier, named))) continue;
+            if (AsksForFact().IsMatch(q.Text) || StandsOut(q) || IsRepeat(q, known)
+                || given.Any(earlier => SameAgain(answer, earlier, named, domain))) continue;
             if (await AnswerCheck.CheckAsync(q, chunk, model, random, cancel) != CheckResult.Kept) continue;
             done.Add(i);
             keep(i, q, answer);
@@ -207,8 +219,8 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
     private static bool AsksAbout(Question question, string name)
     {
         // "Single sign-on (SSO)" may be asked about by either of its names.
-        var names = name.Split('(', ')').Select(Duplicates.Plain).Where(n => n.Any(char.IsLetterOrDigit)).ToList();
-        bool Has(string text) => names.Any(n => $" {Duplicates.Plain(text)} ".Contains($" {n} "));
+        var names = name.Split('(', ')').Select(Singular).Where(n => n.Any(char.IsLetterOrDigit)).ToList();
+        bool Has(string text) => names.Any(n => $" {Singular(text)} ".Contains($" {n} "));
         return names.Count > 0 && WordCount(names[0]) <= MaxNameWords
             && WordCount(question.Text) <= MaxNamedQuestionWords
             && Has(question.Text) && !question.Options.Any(o => Has(o.Text));
@@ -224,11 +236,11 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
 
     /// <summary>Whether this asks the same once more: the same answer, or for a named thing the same name with an
     /// answer that is not clearly another.</summary>
-    private static bool SameAgain(Given now, Given earlier, bool named)
+    private static bool SameAgain(Given now, Given earlier, bool named, string domain)
     {
-        var sameAnswer = Duplicates.Plain(now.Answer) == Duplicates.Plain(earlier.Answer);
+        var sameAnswer = Core(now.Answer, domain) == Core(earlier.Answer, domain);
         if (!named) return sameAnswer;
-        string name = $" {Duplicates.Plain(now.Name)} ", other = $" {Duplicates.Plain(earlier.Name)} ";
+        string name = $" {Singular(now.Name)} ", other = $" {Singular(earlier.Name)} ";
         if (!name.Contains(other) && !other.Contains(name)) return false;
         // The name is in most answers about a thing, so it tells nothing apart.
         var words = LongWords(now.Answer);
@@ -237,6 +249,34 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
         others.ExceptWith(LongWords(earlier.Name));
         var fewer = Math.Min(words.Count, others.Count);
         return sameAnswer || fewer > 0 && words.Count(others.Contains) >= 0.5 * fewer;
+    }
+
+    /// <summary>The words of a short right answer that are in the question but in no wrong answer, so that it can be
+    /// picked for them: "PowerShell modules" with the answer "Azure PowerShell". Words of the exam area are in
+    /// everything and tell nothing. Words count by their first five letters.</summary>
+    private static List<string> EchoedWords(Question question, string domain)
+    {
+        static string Stem(string word) => word.Length > 5 ? word[..5] : word;
+
+        var right = question.Options[0].Text;
+        if (WordCount(right) >= ShortAnswerWords) return [];
+        var asked = LongWords(question.Text).Select(Stem).ToHashSet();
+        var elsewhere = question.Options.Skip(1).Select(o => o.Text).Append(domain).SelectMany(LongWords).Select(Stem).ToHashSet();
+        return LongWords(right).Where(w => asked.Contains(Stem(w)) && !elsewhere.Contains(Stem(w))).ToList();
+    }
+
+    /// <summary>A text as <see cref="Duplicates"/> compares it, with "groups" as "group".</summary>
+    private static string Singular(string text) => string.Join(' ', Duplicates.Plain(text).Split(' ')
+        .Select(w => w.Length > 3 && w[^1] == 's' && w[^2] != 's' ? w[..^1] : w));
+
+    /// <summary>An answer without articles and the words of its exam area, so that "Azure ExpressRoute" is
+    /// "ExpressRoute" and "a subnet" is "Subnets".</summary>
+    private static string Core(string answer, string domain)
+    {
+        var whole = Singular(answer);
+        var core = string.Join(' ', whole.Split(' ')
+            .Except([.. Singular(domain).Split(' '), "a", "an", "the", "en", "ett"]));
+        return core.Length > 0 ? core : whole;
     }
 
     private static int WordCount(string text) => text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;

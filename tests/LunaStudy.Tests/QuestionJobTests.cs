@@ -360,7 +360,7 @@ public sealed partial class QuestionJobTests : IDisposable
         var second = new Fake { Answer = (_, _) => $"Right {++n}" };
         second.Reply = statements => JsonSerializer.Serialize(new
         {
-            questions = statements.Select((_, i) => Fake.Question(i + 1, $"Later {++n}?", $"Right {n}")),
+            questions = statements.Select((_, i) => Fake.Question(i + 1, $"Later {++n - 900}?", $"Right {n}")),
         });
         await Run(job, second);
 

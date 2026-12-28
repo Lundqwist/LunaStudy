@@ -156,6 +156,8 @@ internal sealed class StatementState
     public List<Question> Questions { get; set; } = [];
     /// <summary>Times it has been asked about in this pass without a question.</summary>
     public int Tries { get; set; }
+    /// <summary>Words that gave the answer away in the latest try of this pass. Missing in older files.</summary>
+    public string? Avoid { get; set; }
     /// <summary>Whether this pass is over for it.</summary>
     public bool Done { get; set; }
 }

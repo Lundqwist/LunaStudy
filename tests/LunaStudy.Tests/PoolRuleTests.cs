@@ -111,8 +111,11 @@ public sealed class PoolRuleTests : IDisposable
     [InlineData("   ", "What is Blob Storage used for?", false)]
     [InlineData("--- ()", "What is --- () used for?", false)]
     [InlineData("Blob Storage", "What is this service used for?", false)]
+    // Several of it are still it.
+    [InlineData("Blob", "What are Blobs used for?", true)]
+    [InlineData("Management groups", "What is a management group used for?", true)]
     // A part of a longer word is not the name.
-    [InlineData("Blob", "What are Blobs used for?", false)]
+    [InlineData("Blob", "What are Blobfish used for?", false)]
     public async Task A_question_by_name_must_contain_the_name(string? name, string question, bool taken)
     {
         Assert.Equal(taken, await Takes(Named, new Draft(question, "Keeps things dry") { Name = name }));
@@ -140,7 +143,8 @@ public sealed class PoolRuleTests : IDisposable
     [Theory]
     [InlineData("Keeps the Vault dry", "Alpha", false)]
     [InlineData("Keeps things dry", "A vault of its own", false)]
-    [InlineData("Keeps things dry", "Several vaults", true)]
+    [InlineData("Keeps things dry", "Several vaults", false)]
+    [InlineData("Keeps things dry", "Vaulted ceilings", true)]
     public async Task No_option_of_a_question_by_name_contains_the_name(string correct, string wrong, bool taken)
     {
         var draft = About("Vault", "What is Vault used for?", correct) with { Wrong = [wrong, "Bravo", "Charlie"] };
@@ -193,7 +197,7 @@ public sealed class PoolRuleTests : IDisposable
     [InlineData("Vault", "Vault", "Stores secret keys safely", "Stores secret keys safely.", 1)]
     [InlineData("Vault", "Vault", "Stores secret keys safely", "Stores secret keys securely", 1)]
     // The name is in both answers and does not make them the same.
-    [InlineData("Key Vault", "key vault", "Vault passwords", "Vault certificates", 2)]
+    [InlineData("Key Vault", "key vault", "In a vault are our passwords", "In a vault are our certificates", 2)]
     // Half of the words shared is not clearly different.
     [InlineData("Vault", "Vault", "Keeps passwords", "Keeps certificates", 1)]
     // A clearly different answer.
@@ -307,17 +311,14 @@ public sealed class PoolRuleTests : IDisposable
     [Theory]
     // Says what the answer does.
     [InlineData("Which service stores messages for later?", "It is the service that stores messages for later", false)]
-    // A name or a short answer may stand in the question.
-    [InlineData("Is Blob Storage made for files?", "Blob Storage", true)]
     // Under seven in ten of the answer's words.
-    [InlineData("Which service stores messages?", "Holds messages until workers ask", true)]
+    [InlineData("Which service stores messages?", "Holds messages until somebody wants them", true)]
     public async Task A_question_that_says_what_its_answer_does_is_not_taken(string question, string answer, bool taken)
     {
         var wrong = new[] { "Sends mail to many people", "Draws charts of the spending", "Hosts web pages for visitors" };
 
         Assert.Equal(taken, await Takes(Plain, new Draft(question, answer) { Wrong = wrong }));
-        Assert.Equal(taken, await Takes(Named, new Draft(question, answer) { Wrong = wrong, Name = "service" }
-            with { Question = question.Replace("Blob Storage", "this service") }));
+        Assert.Equal(taken, await Takes(Named, new Draft(question, answer) { Wrong = wrong, Name = "service" }));
     }
 
     [Theory]
@@ -327,9 +328,9 @@ public sealed class PoolRuleTests : IDisposable
     // A wrong answer takes up as many, so the words tell nothing.
     [InlineData("How does Queue help with storing incoming orders during busy periods?",
         "Stored orders wait out the busiest period safely", "Storing of incoming orders is refused when busy", true)]
-    // Too short an answer to be judged.
+    // One word is enough in a short answer.
     [InlineData("How does Queue help with storing incoming orders during busy periods?",
-        "Stored orders wait safely", "Sends mail to many people", true)]
+        "Stored orders wait safely", "Sends mail to many people", false)]
     public async Task A_right_answer_that_alone_echoes_the_question_is_not_taken(
         string question, string answer, string wrong, bool taken)
     {
@@ -337,5 +338,35 @@ public sealed class PoolRuleTests : IDisposable
 
         Assert.Equal(taken, await Takes(Plain, draft));
         Assert.Equal(taken, await Takes(Named, draft with { Name = "Queue" }));
+    }
+
+    [Theory]
+    [InlineData("Which tool has PowerShell modules?", "Remote PowerShell", "Remote desktop", false)]
+    // In another form of the word.
+    [InlineData("What lets people sign in without a password?", "Passwordless entry", "Single entry", false)]
+    // A wrong answer has the word too, so it tells nothing.
+    [InlineData("Which storage keeps messages?", "Queue storage", "Table storage", true)]
+    // As has the name of the exam area, which is in everything.
+    [InlineData("What does the only room need?", "Only lamps", "Candles", true)]
+    // Nothing shared.
+    [InlineData("What keeps passwords?", "A vault", "A lamp", true)]
+    // Short words are in any sentence.
+    [InlineData("Who can use the key?", "The one who can", "Nobody", true)]
+    public async Task A_short_answer_may_not_be_the_only_one_with_a_word_of_the_question(
+        string question, string answer, string wrong, bool taken)
+    {
+        var draft = new Draft(question, answer) { Wrong = [wrong, "Bravo", "Charlie"] };
+
+        Assert.Equal(taken, await Takes(Plain, draft));
+    }
+
+    [Theory]
+    [InlineData("a subnet", "Subnets")]
+    [InlineData("Only lamps", "Lamp")]
+    public async Task The_same_answer_in_another_form_is_not_taken_twice_in_a_pass(string answer, string other)
+    {
+        var made = await Make([Plain], [new Draft("What splits it?", answer), new Draft("Which part is smaller?", other)]);
+
+        Assert.Single(made);
     }
 }

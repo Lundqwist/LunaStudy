@@ -182,7 +182,7 @@ public sealed class QuestionJob
             .SelectMany(p => p.Given);
         await generator.WriteForStatementsAsync(
             part.Domain, part.Topic, part.Text,
-            round.Select(s => (s.Text, (IReadOnlyList<Question>)s.Questions.ToList())).ToList(),
+            round.Select(s => (s.Text, (IReadOnlyList<Question>)s.Questions.ToList(), s.Avoid ?? "")).ToList(),
             Kinds[state.Pass - 1], state.Pass == NamedPass,
             existing.Concat(Statements.SelectMany(s => s.Questions)),
             given,
@@ -192,6 +192,7 @@ public sealed class QuestionJob
                 round[i].Done = true;
                 part.Given.Add(answer);
             },
+            (i, words) => round[i].Avoid = words,
             random, cancel);
 
         foreach (var statement in round.Where(s => !s.Done))
@@ -210,6 +211,7 @@ public sealed class QuestionJob
         foreach (var statement in Statements)
         {
             statement.Tries = 0;
+            statement.Avoid = "";
             statement.Done = false;
         }
     }
