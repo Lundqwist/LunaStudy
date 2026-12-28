@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using LunaStudy.Core;
 
@@ -49,6 +50,10 @@ public sealed partial class QuestionJobTests : IDisposable
         public Func<string, int, string?> Answer { get; set; } = (_, n) => $"Right {n}";
         /// <summary>Replaces the reply to a writing prompt.</summary>
         public Func<List<string>, string>? Reply { get; set; }
+        /// <summary>The name a question of the pass that asks by name is about. It must be in the question, and
+        /// by default is its last two words, so that no two questions are about the same thing.</summary>
+        public Func<string, string> Name { get; set; } =
+            question => string.Join(' ', question.TrimEnd('?').Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).TakeLast(2));
 
         [GeneratedRegex(@"^(\d+)\. (.*?)\r?$", RegexOptions.Multiline)]
         private static partial Regex Numbered();
@@ -73,13 +78,30 @@ public sealed partial class QuestionJobTests : IDisposable
             var statements = Numbered().Matches(list).Select(m => m.Groups[2].Value).ToList();
             var kind = prompt.Split('\n')[2].Trim();
             Writes.Add(new Asked(kind, statements, prompt));
-            if (Reply is not null) return Task.FromResult(Reply(statements));
+            // Only the pass that asks by name wants a "name" with each question.
+            var named = JsonSerializer.Serialize(schema).Contains("\"name\"");
+            if (Reply is not null) return Task.FromResult(named ? WithNames(Reply(statements)) : Reply(statements));
 
             var questions = new List<object>();
             foreach (var (i, statement) in statements.Index())
                 if (Answer(statement, ++written) is { } answer)
                     questions.Add(Question(i + 1, $"Question {written}?", answer));
-            return Task.FromResult(JsonSerializer.Serialize(new { questions }));
+            var reply = JsonSerializer.Serialize(new { questions });
+            return Task.FromResult(named ? WithNames(reply) : reply);
+        }
+
+        /// <summary>The reply with a name on every question that can have one. Other replies are left as they are.
+        /// </summary>
+        private string WithNames(string reply)
+        {
+            JsonNode? node;
+            try { node = JsonNode.Parse(reply); }
+            catch (JsonException) { return reply; }
+            if (node is not JsonObject whole || whole["questions"] is not JsonArray questions) return reply;
+            foreach (var question in questions.OfType<JsonObject>())
+                if (question["question"] is { } text)
+                    question["name"] = Name(text.GetValue<string>());
+            return node.ToJsonString();
         }
 
         private static string Approve(string prompt)
@@ -197,7 +219,8 @@ public sealed partial class QuestionJobTests : IDisposable
     [Fact]
     public async Task The_same_answer_is_not_the_answer_twice_from_a_part_in_a_pass()
     {
-        var model = new Fake { Answer = (_, _) => "Right every time" };
+        // In the pass that asks by name, it is the same thing with the same answer that must not come twice.
+        var model = new Fake { Answer = (_, _) => "Right every time", Name = _ => "Question" };
         var job = Store().Start(PackWith(12), "test:1b");
 
         await Run(job, model);
