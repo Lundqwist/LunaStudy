@@ -94,6 +94,15 @@ public static partial class HtmlText
                 if (seen.Add(element) && HtmlImage.Of(element, rules) is { } image) found.Add(image);
                 return null;
             });
+            // What is inside a kept drawing is not shown on its own, so it is not fetched either.
+            var drawings = found.Where(i => i.Drawing is not null).Select(i => i.Element).ToHashSet();
+            if (drawings.Count > 0)
+                found.RemoveAll(i =>
+                {
+                    for (var e = i.Element.ParentElement; e is not null; e = e.ParentElement)
+                        if (drawings.Contains(e)) return true;
+                    return false;
+                });
             return found;
         }
 

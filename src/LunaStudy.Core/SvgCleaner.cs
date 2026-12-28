@@ -132,7 +132,7 @@ internal static partial class SvgCleaner
             while (stack.TryPop(out var node))
             {
                 if (node is null) writer.WriteEndElement();
-                else if (node is IText text) writer.WriteString(string.Concat(text.Data.Where(XmlConvert.IsXmlChar)));
+                else if (node is IText text) writer.WriteString(Writable(text.Data));
                 else if (node is IElement element && IsName(element.LocalName))
                 {
                     writer.WriteStartElement(element.LocalName, Namespace);
@@ -146,7 +146,7 @@ internal static partial class SvgCleaner
                         // A drawing that the page hides until later is still to be seen.
                         if (element != svg || name is not ("display" or "visibility")) said[name] = value;
                     foreach (var (name, value) in said)
-                        writer.WriteAttributeString(name, string.Concat(value.Where(XmlConvert.IsXmlChar)));
+                        writer.WriteAttributeString(name, Writable(value));
                     stack.Push(null);
                     foreach (var child in element.ChildNodes.Reverse()) stack.Push(child);
                 }
@@ -156,6 +156,18 @@ internal static partial class SvgCleaner
 
         static bool IsName(string name) => name.Length > 0 && XmlConvert.IsStartNCNameChar(name[0])
             && name.All(XmlConvert.IsNCNameChar);
+    }
+
+    /// <summary>Without what XML cannot hold. A character outside the basic plane is two that belong together.
+    /// </summary>
+    private static string Writable(string text)
+    {
+        var result = new StringBuilder(text.Length);
+        for (var i = 0; i < text.Length; i++)
+            if (XmlConvert.IsXmlChar(text[i])) result.Append(text[i]);
+            else if (i + 1 < text.Length && XmlConvert.IsXmlSurrogatePair(text[i + 1], text[i]))
+                result.Append(text[i]).Append(text[++i]);
+        return result.ToString();
     }
 
     private static XmlWriterSettings Writing() => new() { Encoding = new UTF8Encoding(false), OmitXmlDeclaration = true };
