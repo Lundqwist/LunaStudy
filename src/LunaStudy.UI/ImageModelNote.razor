@@ -1,0 +1,66 @@
+@inject OllamaClient Ollama
+
+@* What becomes of the images when questions are made: which model they are made with, or that none can see. *@
+
+@if (Count > 0 && asked)
+{
+    <div role="status">
+        @if (model is not null)
+        {
+            <p>Questions from images are made with @model.@(model == TextModel ? "" : $" The text questions are made with {TextModel}.")
+                It takes about half a minute per image. Questions from images are more often wrong than those from text,
+                so they are worth a look.</p>
+        }
+        else
+        {
+            @if (answers)
+            {
+                <p>None of your installed models can see images. The images are kept in the notes, and only text questions
+                    are made. A model marked "vision" on ollama.com can be installed.</p>
+            }
+            else
+            {
+                <p>Ollama does not answer, so it is not known which model can see images.</p>
+            }
+            <button type="button" class="quiet" @onclick="AskAsync">Check the models again</button>
+        }
+    </div>
+}
+@if (Drawings > 0)
+{
+    <p>@(Drawings == 1 ? "1 SVG drawing is kept and shown, but gives" : $"{Drawings} SVG drawings are kept and shown, but give")
+        no questions.</p>
+}
+
+@code {
+    /// <summary>The number of images that a model can be asked about.</summary>
+    [Parameter] public int Count { get; set; }
+    /// <summary>The number of SVG drawings, which models cannot read.</summary>
+    [Parameter] public int Drawings { get; set; }
+    /// <summary>The model that writes the text questions.</summary>
+    [Parameter, EditorRequired] public required string TextModel { get; set; }
+    /// <summary>Told which model can see images, or null if none.</summary>
+    [Parameter] public EventCallback<string?> OnModel { get; set; }
+
+    private string? askedFor;
+    private bool asked;
+    private bool answers;
+    private string? model;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Count > 0 && askedFor != TextModel) await AskAsync();
+    }
+
+    private async Task AskAsync()
+    {
+        var wanted = askedFor = TextModel;
+        var client = Ollama.For(wanted);
+        var found = await client.ImageModelAsync();
+        var there = found is not null || await client.AnswersAsync();
+        // Another text model may have been chosen while it was asked.
+        if (wanted != askedFor) return;
+        (model, answers, asked) = (found, there, true);
+        await OnModel.InvokeAsync(found);
+    }
+}

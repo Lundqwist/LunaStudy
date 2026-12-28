@@ -1,0 +1,60 @@
+@* The images of one source, folded. They are only made when opened, and a few at a time, since there can be
+   hundreds of them. Shown as "<img>" with a "data:" address only: nothing from outside becomes markup. *@
+
+<details @ontoggle="() => open = !open">
+    <summary @ref="summary">@(Images.Count == 1 ? "1 image" : $"{Images.Count} images")</summary>
+    @if (open)
+    {
+        <p class="muted small">"Remove" takes an image out of the research, and its lines out of the notes.</p>
+        <ul class="source-images">
+            @foreach (var (at, image) in Images.Take(shown).Index())
+            {
+                var name = image.Description.Length > 0 ? image.Description : $"number {at + 1}";
+                <li @key="image.File">
+                    <button type="button" class="image-button" @ref="buttons[image.File]" aria-label="@($"Enlarge image: {name}")"
+                            @onclick="@(() => viewer!.Open(Address(image), image.Description, buttons[image.File]))">
+                        <img src="@Address(image)" alt="@image.Description" loading="lazy" />
+                    </button>
+                    <span class="small">@image.Description</span>
+                    <span class="muted small">From: @image.Origin</span>
+                    <button type="button" class="quiet" aria-label="@($"Remove image: {name}")" disabled="@Disabled"
+                            @onclick="@(() => RemoveAsync(image))">Remove</button>
+                </li>
+            }
+        </ul>
+        @if (shown < Images.Count)
+        {
+            <button type="button" @onclick="() => shown += Step">Show more images (@(Images.Count - shown) left)</button>
+        }
+    }
+</details>
+<ImageViewer @ref="viewer" />
+
+@code {
+    /// <summary>How many images are made at a time, so that all their bytes are not sent to the page at once.</summary>
+    private const int Step = 24;
+
+    [Parameter, EditorRequired] public required IReadOnlyList<SourceImage> Images { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public EventCallback<SourceImage> OnRemove { get; set; }
+
+    private bool open;
+    private int shown = Step;
+    private ImageViewer? viewer;
+    private ElementReference summary;
+    private readonly Dictionary<string, ElementReference> buttons = new(StringComparer.Ordinal);
+    /// <summary>The addresses made, by file, which is named after what is in it.</summary>
+    private readonly Dictionary<string, string> addresses = new(StringComparer.Ordinal);
+
+    private string Address(SourceImage image) =>
+        addresses.TryGetValue(image.File, out var made) ? made
+            : addresses[image.File] = $"data:{image.MediaType};base64,{Convert.ToBase64String(image.Bytes)}";
+
+    private async Task RemoveAsync(SourceImage image)
+    {
+        // The pressed button goes away, so the focus would be lost.
+        await summary.FocusAsync(preventScroll: true);
+        addresses.Remove(image.File);
+        await OnRemove.InvokeAsync(image);
+    }
+}

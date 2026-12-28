@@ -40,7 +40,7 @@
     }
     else if (screen == Screen.Research)
     {
-        <Research Packs="packs" Waiting="@(Run.Job?.Title)" JobUnread="jobUnread" Busy="busy"
+        <Research Packs="packs" Waiting="@(Run.Job?.Title)" JobUnread="jobUnread" Busy="busy" TextModel="@(ollama is null ? "" : MakingModel)"
                   OnStart="MakeResearchAsync" OnBack="Home" />
     }
     else if (pack is null)
@@ -396,6 +396,11 @@
         <div class="panel">
             <p>Make a large pool of new questions from all the notes of this research, divided into batteries to test on.
                 The goal is @QuestionJob.Target questions; how many there will be depends on the text.</p>
+            @{
+                var images = pack.Topics.Where(t => !t.NoQuestions).SelectMany(t => t.Images).DistinctBy(i => i.Hash).ToList();
+                var drawings = images.Count(i => i.File.EndsWith(".svg", StringComparison.OrdinalIgnoreCase));
+            }
+            <ImageModelNote @key="pack" Count="images.Count - drawings" Drawings="drawings" TextModel="@MakingModel" />
             <div class="row">
                 <button disabled="@busy" @onclick="MakeAsync">Make question batteries</button>
             </div>
@@ -538,7 +543,9 @@
     {
         LoadJob();
         if (jobUnread || Run.Job is not null) return;
-        if (await StartJobAsync(research.Pack, research.LeftOut)) Draft.Clear();
+        if (!await StartJobAsync(research.Pack, research.LeftOut)) return;
+        Draft.Clear();
+        message = research.Note;
     }
 
     /// <returns>False if no job was started, with the reason in the message.</returns>
