@@ -42,8 +42,8 @@ Without Ollama the program uses the questions built from the research files.
 ## Your data
 
 Questions are made on your own computer, and your notes, files and answers stay there. Models that Ollama runs in
-the cloud are not used. The app goes to the internet only to fetch the web pages you ask for, and to open links you
-click. Those sites see the visit, as with any browser.
+the cloud are not used. The app goes to the internet only to fetch the web pages you ask for and the images on them,
+and to open links you click. Those sites, and the sites the images are on, see the visit, as with any browser.
 
 ## Making question batteries (needs Ollama)
 
@@ -66,14 +66,47 @@ questions. How many there are in the end depends on the text: a short text gives
 3. "Get the text" reads them and lists each with its length. A source that fails is shown with the reason and is left
    out. Nothing is made up in its place.
 4. Each source can be opened to choose which of its parts get questions. All the text stays in the notes. Parts
-   under headings such as "References" or "Credits" are not ticked from the start.
+   under headings such as "References" or "Credits" are not ticked from the start. Its images can be opened too.
 5. "Make questions" goes on as described above, from the ticked parts.
 
 - Web pages: HTML, plain text, Markdown and PDF, up to 10 MB each. Pages that need a login or are built by scripts
   give no text. No links are followed.
 - Files: .md, .markdown, .txt, .html, .htm, .pdf and .docx. Scanned pages hold pictures of text, which are not read.
 - Under about 20,000 characters in all, the text may not be enough for 300 questions.
-- Web pages may be protected by copyright. Saved research files hold their text, so keep them for your own studies.
+- Web pages may be protected by copyright. Saved research files hold their text and images, so keep them for your own
+  studies.
+
+### Images
+
+Graphs and pictures on web pages and in files come along, with the text around them and where they are from. Small
+images, such as logos and icons, are left out. Each source says what else did not come along.
+
+- "Remove" takes an image out of the research, and its lines out of the notes.
+- For your own .md and .html files, add the image files together with them. Nothing is fetched for a file.
+- At most 100 images from a web page and 300 from a PDF or Word file, 10 MB each, and 100 MB in all. From a PDF, those
+  that come first are taken.
+- A file with images is taken even if it has very little text, but not a PDF with no text at all: those are most often
+  scanned pages.
+- A picture in a Word file with no description of its own gets that of its figure caption.
+- Graphs and drawings in a PDF are made into images, with their captions. A few can be missed or cut wrongly, and other
+  things, such as QR codes, can come along: look through them and remove those you do not want. In scanned pages with
+  text, figures are not found. In a PDF where looking for them would take too long, the rest of the pages give their
+  text and stored pictures only.
+- Cannot be taken along: EMF and WMF pictures, and pictures behind a login or put there by scripts. Charts and SmartArt
+  in Word files come along only as their text and numbers. To include one of these, save it as an image and add it with
+  a .md or .html file that shows it.
+
+Questions from images need a model in Ollama that can see images, marked "vision" on ollama.com. The app says before
+the start which model it uses, or that none can: the images then stay in the notes, and only text questions are made.
+It takes about a minute per image. Every question is checked several times and dropped at the least doubt, also when
+it asks about colours, maps or values read by eye, so many images give few questions or none. Questions from images
+are still often wrong: about one in three in our test. A question from an image is therefore used only after you have
+approved it. On the result screen, "Look through them" shows each one with its image and marked answer, and you choose
+to use it or drop it. Those you have not looked at when you save are left out. SVG drawings are shown, but give no
+questions.
+
+Before you save, "Make questions from the images" asks about images that were not used, once a model that can see them
+is installed. A research file with images is a .zip: load it in LunaStudy as it is, without unpacking it.
 
 ## Build
 
@@ -85,6 +118,7 @@ dotnet publish src/LunaStudy -c Release -r win-x64 --self-contained -o publish
 ```
 
 Progress and imported research are kept in `%APPDATA%\LunaStudy`.
+"Remove research" in the settings removes research you have loaded, with its progress. AZ-900 came with the app and stays.
 
 ## Build for Android
 

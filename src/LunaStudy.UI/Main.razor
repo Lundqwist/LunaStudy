@@ -40,7 +40,7 @@
     }
     else if (screen == Screen.Research)
     {
-        <Research Packs="packs" Waiting="@(Run.Job?.Title)" JobUnread="jobUnread" Busy="busy"
+        <Research Packs="packs" Waiting="@(Run.Job?.Title)" JobUnread="jobUnread" Busy="busy" TextModel="@(ollama is null ? "" : MakingModel)"
                   OnStart="MakeResearchAsync" OnBack="Home" />
     }
     else if (pack is null)
@@ -186,6 +186,10 @@
             </div>
             <div class="row">
                 <button class="quiet" @onclick="ResetProgress">@(confirmReset ? "Click again to erase all progress" : "Reset progress")</button>
+                @if (canRemove)
+                {
+                    <button class="quiet" disabled="@busy" @onclick="RemoveResearch">@(confirmRemove ? "Click again to remove it and its progress" : "Remove research")</button>
+                }
             </div>
             @foreach (var warning in pack.Warnings)
             {
@@ -367,17 +371,25 @@
             <h2>Question batteries</h2>
             <div class="panel">
                 <p><strong>@job.Title</strong></p>
-                <p>@Questions(job.Ready) ready. @(job.Finished ? "The work is done." : "The work stopped before the end, and is saved.")</p>
+                <p>@Questions(job.Usable) ready. @(job.Finished ? "The work is done." : "The work stopped before the end, and is saved.")</p>
+                @if (job.ToReview > 0)
+                {
+                    <p>@Questions(job.ToReview) from images @(job.ToReview == 1 ? "waits" : "wait") for your look.</p>
+                }
                 <div class="row">
                     @if (!job.Finished && CanMakeQuestions)
                     {
                         <button class="primary" disabled="@busy" @onclick="ContinueMakingAsync">Continue making questions</button>
                     }
-                    @if (job.Ready > 0)
+                    @if (job.Usable > 0)
                     {
-                        <button disabled="@busy" @onclick="ShowQuestions">Use the @(job.Ready == 1 ? "ready question" : $"{job.Ready} ready questions")</button>
+                        <button disabled="@busy" @onclick="ShowQuestions">Use the @(job.Usable == 1 ? "ready question" : $"{job.Usable} ready questions")</button>
                     }
-                    else if (job.Finished)
+                    else if (job.ToReview > 0)
+                    {
+                        <button disabled="@busy" @onclick="ShowQuestions">Look at the image questions</button>
+                    }
+                    else if (job.Finished || job.Dropped > 0)
                     {
                         <button disabled="@busy" @onclick="ShowQuestions">See the result</button>
                     }
@@ -392,6 +404,11 @@
         <div class="panel">
             <p>Make a large pool of new questions from all the notes of this research, divided into batteries to test on.
                 The goal is @QuestionJob.Target questions; how many there will be depends on the text.</p>
+            @{
+                var images = pack.Topics.Where(t => !t.NoQuestions).SelectMany(t => t.Images).DistinctBy(i => i.Hash).ToList();
+                var drawings = images.Count(i => i.File.EndsWith(".svg", StringComparison.OrdinalIgnoreCase));
+            }
+            <ImageModelNote @key="pack" Count="images.Count - drawings" Drawings="drawings" TextModel="@MakingModel" />
             <div class="row">
                 <button disabled="@busy" @onclick="MakeAsync">Make question batteries</button>
             </div>
@@ -416,6 +433,9 @@
     private bool starting;
     private string? message;
     private bool confirmReset;
+    /// <summary>Whether the research was imported. What came with the app cannot be removed.</summary>
+    private bool canRemove;
+    private bool confirmRemove;
 
     /// <summary>A picked file whose title is already here, until the user has answered.</summary>
     private (Pack Current, PreparedPack File)? replacing;
@@ -469,15 +489,21 @@
 
     private void LoadPacks(string wanted)
     {
+        // A first click on one research must not count for another.
+        confirmReset = false;
+        confirmRemove = false;
+        canRemove = false;
         try
         {
             packs = Library.Load();
+            pack = packs.FirstOrDefault(p => p.Title == wanted) ?? packs.FirstOrDefault();
+            canRemove = pack is not null && Library.CanRemove(pack.Title);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             message = "The research files could not be read. Check that LunaStudy may open its folders.";
+            pack = packs.FirstOrDefault(p => p.Title == wanted) ?? packs.FirstOrDefault();
         }
-        pack = packs.FirstOrDefault(p => p.Title == wanted) ?? packs.FirstOrDefault();
         if (pack is null) return;
         batteries = pack.Batteries.Select(b => (b, QuestionBank.FromBattery(pack.Questions, b).Count)).ToList();
         battery = "";
@@ -525,7 +551,9 @@
     {
         LoadJob();
         if (jobUnread || Run.Job is not null) return;
-        if (await StartJobAsync(research.Pack, research.LeftOut)) Draft.Clear();
+        if (!await StartJobAsync(research.Pack, research.LeftOut)) return;
+        Draft.Clear();
+        message = research.Note;
     }
 
     /// <returns>False if no job was started, with the reason in the message.</returns>
@@ -610,7 +638,11 @@
         screen = Screen.Home;
         message = Run.Failure
             ?? (job.Ready == 0 ? "Stopped. No question is ready yet."
-                : $"Stopped. {Questions(job.Ready)} {(job.Ready == 1 ? "is" : "are")} ready and saved.");
+                : "Stopped. "
+                    + (job.Usable == 0 && job.ToReview > 0 ? "What is made is saved."
+                        : $"{Questions(job.Usable)} {(job.Usable == 1 ? "is" : "are")} ready and saved.")
+                    + (job.ToReview == 0 ? ""
+                        : $" {Questions(job.ToReview)} from images {(job.ToReview == 1 ? "waits" : "wait")} for your look."));
         showNotice = true;
         // At once, so that the question screen does not show a result while Ollama is asked.
         StateHasChanged();
@@ -687,6 +719,7 @@
         message = null;
         replacing = null;
         confirmReset = false;
+        confirmRemove = false;
         if (progress.Active is null)
         {
             var from = battery;
@@ -957,12 +990,42 @@
         if (!confirmReset)
         {
             confirmReset = true;
+            confirmRemove = false;
             return;
         }
         confirmReset = false;
         data.Packs.Remove(pack!.Title);
         progress = data.For(pack);
         Store.Save(data);
+    }
+
+    private void RemoveResearch()
+    {
+        if (busy) return;
+        if (!confirmRemove)
+        {
+            confirmRemove = true;
+            confirmReset = false;
+            return;
+        }
+        confirmRemove = false;
+        replacing = null;
+        var title = pack!.Title;
+        try
+        {
+            Library.Remove(title);
+            data.Packs.Remove(title);
+            LoadPacks("");
+            Change(s => s.Pack = pack?.Title ?? "");
+            message = packs.Any(p => p.Title.Equals(title, StringComparison.OrdinalIgnoreCase))
+                ? $"Your version of \"{title}\" and its progress were removed. The one that came with LunaStudy is still here."
+                : $"\"{title}\" and its progress were removed.";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            message = $"\"{title}\" could not be removed. Check that no other program uses it, and try again.";
+        }
+        showNotice = true;
     }
 
     private Task Open(string url) => Device.OpenLinkAsync(url);

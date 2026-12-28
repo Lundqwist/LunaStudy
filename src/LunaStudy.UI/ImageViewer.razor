@@ -1,0 +1,90 @@
+@using Microsoft.JSInterop
+@implements IDisposable
+@inject IJSRuntime JS
+@inject BackButton BackButton
+
+@* One image over the whole window. Nothing here is tied to Windows. *@
+
+@if (source is not null)
+{
+    @* The browser keeps the focus inside a modal dialog, and Esc raises "cancel". *@
+    <dialog class="image-viewer" aria-label="Enlarged image" @ref="viewer"
+            @oncancel="Close" @oncancel:preventDefault @onclose="Close">
+        <div class="image-viewer-bar">
+            <button type="button" @onclick="ToggleSize">@(largerWidth is null ? "Larger" : "Fit to window")</button>
+            <button type="button" @onclick="Close" autofocus>Close</button>
+        </div>
+        <div class="image-viewer-stage @(largerWidth is null ? "" : "large")" tabindex="0">
+            <img src="@source" alt="@alt" draggable="false" @ref="picture"
+                 style="@(largerWidth is { } width ? FormattableString.Invariant($"width:{width}px") : null)" @onclick="ToggleSize" />
+        </div>
+    </dialog>
+}
+
+@code {
+    /// <summary>The "data:" address of the image that is shown, or null while none is.</summary>
+    private string? source;
+    private string alt = "";
+    /// <summary>The width of the enlarged image in pixels, or null while it fits the window.</summary>
+    private double? largerWidth;
+    private ElementReference viewer;
+    private ElementReference picture;
+    private ElementReference opener;
+    private bool showViewer;
+    private bool refocus;
+
+    protected override void OnInitialized() => BackButton.Add(CloseOnBack);
+
+    public void Dispose() => BackButton.Remove(CloseOnBack);
+
+    /// <param name="opener">Gets the focus back when the image is closed.</param>
+    public void Open(string address, string description, ElementReference opener)
+    {
+        source = address;
+        alt = description;
+        this.opener = opener;
+        largerWidth = null;
+        showViewer = true;
+        StateHasChanged();
+    }
+
+    /// <summary>Takes the image away, when what it was opened from is gone.</summary>
+    public void Reset()
+    {
+        if (source is null) return;
+        source = null;
+        StateHasChanged();
+    }
+
+    private bool CloseOnBack()
+    {
+        if (source is null) return false;
+        Close();
+        StateHasChanged();
+        return true;
+    }
+
+    private async Task ToggleSize() =>
+        largerWidth = largerWidth is null ? await JS.InvokeAsync<double>("lunaStudy.largerWidth", picture) : null;
+
+    private void Close()
+    {
+        if (source is null) return;
+        source = null;
+        refocus = true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (showViewer)
+        {
+            showViewer = false;
+            await JS.InvokeVoidAsync("lunaStudy.showModal", viewer);
+        }
+        if (refocus)
+        {
+            refocus = false;
+            await opener.FocusAsync(preventScroll: true);
+        }
+    }
+}

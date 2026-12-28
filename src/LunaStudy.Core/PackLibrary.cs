@@ -166,6 +166,40 @@ public sealed class PackLibrary(string builtInFolder, string importFolder)
                 "No research found in the file. It needs \"## Domain\" and \"### Topic\" headings, see docs/FORMAT.md.");
     }
 
+    /// <summary>Whether <see cref="Remove"/> has anything to remove. What came with the app stays.</summary>
+    public bool CanRemove(string title) => Imported(title).Any();
+
+    /// <summary>Removes imported research and its images. If one with the same title came with the app, that one is
+    /// loaded again.</summary>
+    /// <exception cref="IOException">It could not be removed, and is still there.</exception>
+    /// <exception cref="UnauthorizedAccessException">It could not be removed, and is still there.</exception>
+    public void Remove(string title)
+    {
+        var moved = new List<(string From, string To)>();
+        try
+        {
+            foreach (var entry in Imported(title).ToList()) moved.Add((entry, MoveAside(entry)));
+        }
+        catch
+        {
+            foreach (var (from, to) in moved) Directory.Move(to, from);
+            throw;
+        }
+        foreach (var (_, to) in moved) Delete(to);
+    }
+
+    private IEnumerable<string> Imported(string title) => Entries(importFolder)
+        .Where(e => Read(e, images: false).Title.Equals(title, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Gives a pack a name under which it is not loaded, and returns its new path.</summary>
+    private string MoveAside(string entry)
+    {
+        var aside = Path.Combine(importFolder, Outgoing + Guid.NewGuid().ToString("N"));
+        // Moves files as well as folders.
+        Directory.Move(entry, aside);
+        return aside;
+    }
+
     /// <summary>Writes a pack under a temporary name, then puts it in place of any earlier one with the same
     /// title. If anything fails, the earlier one stays.</summary>
     /// <param name="write">Writes the pack to the path it is given, with the research text it is given.</param>
@@ -176,9 +210,7 @@ public sealed class PackLibrary(string builtInFolder, string importFolder)
         var moved = new List<(string From, string To)>();
         try
         {
-            var earlier = Entries(importFolder)
-                .Where(e => Read(e, images: false).Title.Equals(pack.Title, StringComparison.OrdinalIgnoreCase))
-                .ToList();
+            var earlier = Imported(pack.Title).ToList();
             var name = FreeName(pack.Title, earlier);
             // A title taken from the file name is read back from the stored name. Written into the file, it stays
             // when the two differ. Last, so that the line numbers in warnings are the same.
@@ -187,13 +219,7 @@ public sealed class PackLibrary(string builtInFolder, string importFolder)
             var target = Path.Combine(importFolder, name + extension);
             write(staging, text);
 
-            foreach (var entry in earlier)
-            {
-                var aside = Path.Combine(importFolder, Outgoing + Guid.NewGuid().ToString("N"));
-                // Moves files as well as folders.
-                Directory.Move(entry, aside);
-                moved.Add((entry, aside));
-            }
+            foreach (var entry in earlier) moved.Add((entry, MoveAside(entry)));
             Directory.Move(staging, target);
             foreach (var (_, to) in moved) Delete(to);
             return target;

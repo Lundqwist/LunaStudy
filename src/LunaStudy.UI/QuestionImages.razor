@@ -1,9 +1,4 @@
-@using Microsoft.JSInterop
-@implements IDisposable
-@inject IJSRuntime JS
-@inject BackButton BackButton
-
-@* A question's images. Each can be enlarged over the whole window. Nothing here is tied to Windows. *@
+@* A question's images. Each can be enlarged over the whole window. *@
 
 @foreach (var item in items)
 {
@@ -27,21 +22,7 @@
     </figure>
 }
 
-@if (enlarged is not null)
-{
-    @* The browser keeps the focus inside a modal dialog, and Esc raises "cancel". *@
-    <dialog class="image-viewer" aria-label="Enlarged image" @ref="viewer"
-            @oncancel="Close" @oncancel:preventDefault @onclose="Close">
-        <div class="image-viewer-bar">
-            <button type="button" @onclick="ToggleSize">@(largerWidth is null ? "Larger" : "Fit to window")</button>
-            <button type="button" @onclick="Close" autofocus>Close</button>
-        </div>
-        <div class="image-viewer-stage @(largerWidth is null ? "" : "large")" tabindex="0">
-            <img src="@enlarged.Source" alt="@enlarged.Image.Description" draggable="false" @ref="picture"
-                 style="@(largerWidth is { } width ? FormattableString.Invariant($"width:{width}px") : null)" @onclick="ToggleSize" />
-        </div>
-    </dialog>
-}
+<ImageViewer @ref="viewer" />
 
 @code {
     [Parameter, EditorRequired] public required Pack Pack { get; set; }
@@ -59,25 +40,7 @@
     private Pack? loadedPack;
     private List<PackImage>? loadedImages;
 
-    private Item? enlarged;
-    /// <summary>The width of the enlarged image in pixels, or null while it fits the window.</summary>
-    private double? largerWidth;
-    private ElementReference viewer;
-    private ElementReference picture;
-    private bool showViewer;
-    private Item? refocus;
-
-    protected override void OnInitialized() => BackButton.Add(CloseOnBack);
-
-    public void Dispose() => BackButton.Remove(CloseOnBack);
-
-    private bool CloseOnBack()
-    {
-        if (enlarged is null) return false;
-        Close();
-        StateHasChanged();
-        return true;
-    }
+    private ImageViewer? viewer;
 
     protected override void OnParametersSet()
     {
@@ -85,41 +48,12 @@
         if (ReferenceEquals(Pack, loadedPack) && ReferenceEquals(Images, loadedImages)) return;
         loadedPack = Pack;
         loadedImages = Images;
-        enlarged = null;
+        viewer?.Reset();
         items = Images.Select(i => new Item(i, Address(Pack.ReadImage(i)))).ToList();
     }
 
     private static string? Address(ImageData? data) =>
         data is null ? null : $"data:{data.MediaType};base64,{Convert.ToBase64String(data.Bytes)}";
 
-    private void Open(Item item)
-    {
-        enlarged = item;
-        largerWidth = null;
-        showViewer = true;
-    }
-
-    private async Task ToggleSize() =>
-        largerWidth = largerWidth is null ? await JS.InvokeAsync<double>("lunaStudy.largerWidth", picture) : null;
-
-    private void Close()
-    {
-        if (enlarged is null) return;
-        refocus = enlarged;
-        enlarged = null;
-    }
-
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (showViewer)
-        {
-            showViewer = false;
-            await JS.InvokeVoidAsync("lunaStudy.showModal", viewer);
-        }
-        if (refocus is { } item)
-        {
-            refocus = null;
-            await item.Button.FocusAsync(preventScroll: true);
-        }
-    }
+    private void Open(Item item) => viewer!.Open(item.Source!, item.Image.Description, item.Button);
 }

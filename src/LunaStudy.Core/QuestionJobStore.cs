@@ -49,6 +49,7 @@ public sealed class QuestionJobStore(string path)
             Parts = parts,
             LeftOut = [.. without],
         };
+        state.Images = Images(saved, state.LeftOut);
 
         // The old state first: it must never be left beside the new pack.
         Delete();
@@ -72,7 +73,10 @@ public sealed class QuestionJobStore(string path)
             var data = File.Exists(packPath) ? File.ReadAllBytes(packPath) : [];
             if (PackFile.Hash(data) != state.PackHash) throw new InvalidDataException("The pack of the job is gone.");
             state.Pass = QuestionJob.InRange(state.Pass);
-            return new QuestionJob(state, data, ReadPack(data), Save);
+            var pack = ReadPack(data);
+            // A job from before images were asked about. A finished one stays finished.
+            state.Images ??= Images(pack, state.LeftOut);
+            return new QuestionJob(state, data, pack, Save);
         }
         catch (Exception e) when (e is JsonException or InvalidDataException or NotSupportedException)
         {
@@ -83,6 +87,31 @@ public sealed class QuestionJobStore(string path)
             LoadWarning = $"The saved question job could not be read and was saved as {backup}.";
             return null;
         }
+    }
+
+    /// <summary>The images in the notes that questions are to be made from, each once.</summary>
+    private static List<ImageState> Images(Pack pack, List<string> leftOut)
+    {
+        var found = new List<ImageState>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var domain in pack.Domains)
+            foreach (var topic in domain.Topics.Where(t => !t.NoQuestions && !leftOut.Contains(t.Name)))
+                foreach (var image in topic.Images.Where(i => seen.Add(i.Hash)))
+                {
+                    var svg = PackFile.MediaType(image.File) == "image/svg+xml";
+                    found.Add(new ImageState
+                    {
+                        Domain = domain.Name,
+                        Topic = topic.Name,
+                        File = image.File,
+                        Hash = image.Hash,
+                        Description = image.Description,
+                        Text = QuestionGenerator.ImageNotes(topic, image.File, QuestionJob.PartSize),
+                        Unusable = svg ? "Models cannot read SVG drawings." : null,
+                        Done = svg,
+                    });
+                }
+        return found;
     }
 
     /// <summary>Throws the job away. Not to be called while it runs.</summary>
@@ -134,14 +163,26 @@ internal sealed class JobState
     /// <summary>The topics the user chose to make no questions for. Missing in older files.</summary>
     public List<string> LeftOut { get; set; } = [];
 
+    /// <summary>Whether all passes over the statements are made, so that the images are next. Missing in older
+    /// files.</summary>
+    public bool TextDone { get; set; }
+    /// <summary>Null in files from before images were asked about.</summary>
+    public List<ImageState>? Images { get; set; }
+    /// <summary>The model that was last given images, or null.</summary>
+    public string? ImageModel { get; set; }
+
     /// <summary>Whether nothing needed is null, as it can be in a damaged or changed file.</summary>
     public bool IsWhole() => Model is not null && LeftOut is not null && Parts is not null && Parts.All(p =>
         p is { Domain: not null, Topic: not null, Text: not null, Statements: not null, Given: not null }
         && p.Given.All(g => g is { Name: not null, Answer: not null })
-        && p.Statements.All(s => s is { Text: not null, Questions: not null }
-            && s.Questions.All(q => q is { Domain: not null, Topic: not null, Text: not null, Images: not null }
-                && q.Options is not null && q.Options.All(o => o?.Text is not null)
-                && q.Images.All(i => i?.Hash is not null))));
+        && p.Statements.All(s => s is { Text: not null, Questions: not null } && s.Questions.All(IsWhole)))
+        && (Images is null || Images.All(i =>
+            i is { Domain: not null, Topic: not null, File: not null, Hash: not null, Description: not null,
+                Text: not null, Questions: not null, Reviewed: not null }
+            && i.Questions.All(IsWhole)));
+
+    private static bool IsWhole(Question q) => q is { Domain: not null, Topic: not null, Text: not null, Images: not null }
+        && q.Options is not null && q.Options.All(o => o?.Text is not null) && q.Images.All(i => i?.Hash is not null);
 }
 
 /// <summary>A part of the notes and its statements, kept with the job so that they stay the same when the app is
@@ -154,6 +195,26 @@ internal sealed class PartState
     public List<StatementState> Statements { get; set; } = [];
     /// <summary>The right answers of this pass, which are not asked for again in the topic.</summary>
     public List<Given> Given { get; set; } = [];
+}
+
+/// <summary>An image of the notes and the questions made from it.</summary>
+internal sealed class ImageState
+{
+    /// <summary>The first topic it stands in that gets questions.</summary>
+    public string Domain { get; set; } = "";
+    public string Topic { get; set; } = "";
+    public string File { get; set; } = "";
+    public string Hash { get; set; } = "";
+    public string Description { get; set; } = "";
+    /// <summary>The part of the notes it stands in.</summary>
+    public string Text { get; set; } = "";
+    public List<Question> Questions { get; set; } = [];
+    /// <summary>The user's choices by the id of the question: true if approved, false if dropped. A question that
+    /// is not here waits, as all do in files from before there were choices.</summary>
+    public Dictionary<string, bool> Reviewed { get; set; } = [];
+    /// <summary>Why it could not be given to a model, or null.</summary>
+    public string? Unusable { get; set; }
+    public bool Done { get; set; }
 }
 
 internal sealed class StatementState

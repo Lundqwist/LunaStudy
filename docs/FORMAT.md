@@ -109,6 +109,8 @@ A question or the notes can show images. An image is a line of its own with the 
 - The text in `[ ]` describes the image. It must not give the answer away: write "Bar chart of sales per
   month", not "Chart showing that sales peak in May". Put a backslash before a `]` in it.
 - An image line in the notes stays part of the notes. Images in the introduction are not read.
+- In research made by the app, the line after an image in the notes is `Image source:` with its address or file name,
+  and a drawing may then have a line `Text in the image:` with its words. Both are ordinary lines of notes.
 - Types: png, jpg, gif, webp and svg, told by both the file ending and the content.
 - The path is relative to the `.md` file, with `/` between folders. It cannot lead out of that folder, and
   addresses such as `https:` or `data:` are not fetched.

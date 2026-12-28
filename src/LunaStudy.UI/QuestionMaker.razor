@@ -11,6 +11,10 @@
     <p>There are no questions being made.</p>
     <button @onclick="OnBack">Back to start</button>
 }
+else if (looking && !Run.Running)
+{
+    <ImageReview Job="job" OnChanged="Choice" OnClose="CloseLook" />
+}
 else if (Run.Running)
 {
     var news = Run.Progress;
@@ -21,6 +25,14 @@ else if (Run.Running)
         {
             <p>Starting @job.Model. The first questions can take a while.</p>
         }
+        else if (news.InImages)
+        {
+            <p>Questions from images, made with @news.ImageModel</p>
+            <div class="bar"><div style="width:@(100 * news.ImagesDone / Math.Max(1, news.ImagesTotal))%"></div></div>
+            <p>@news.ImagesDone of @news.ImagesTotal images done</p>
+            <p><strong>@Count(news.Ready, "question") made</strong>, @news.ImageQuestions of them from images</p>
+            <p class="muted">Now: @news.Topic</p>
+        }
         else
         {
             <p>Pass @news.Pass of at most @QuestionJob.MaxPasses</p>
@@ -30,8 +42,22 @@ else if (Run.Running)
             <p class="muted">Now: @news.Topic</p>
         }
     </div>
-    <p>@job.Model writes and checks the questions. Each pass goes through the whole text and asks another kind of
-        question. A long text can take a long while, and the work is saved all the time.</p>
+    if (news is { InImages: true })
+    {
+        <p>@news.ImageModel looks at each image, and writes and checks questions about it. It takes about a minute
+            per image, and the work is saved all the time. Questions from images are often wrong, about one in three in
+            our test, so none is used until you have looked at it and approved it.</p>
+    }
+    else
+    {
+        <p>@job.Model writes and checks the questions. Each pass goes through the whole text and asks another kind of
+            question. A long text can take a long while, and the work is saved all the time.</p>
+        @if (news is { ImagesTotal: > 0 })
+        {
+            @* Those done before the images are asked about are the drawings. *@
+            <ImageModelNote Count="news.ImagesTotal - news.ImagesDone" Drawings="news.ImagesDone" TextModel="@job.Model" />
+        }
+    }
     <p>Keep LunaStudy open and in front; the screen is kept on. If the app is closed, or the system ends it in the
         background, you can continue from the start screen. The back button does not leave this screen: use the
         button below.</p>
@@ -47,18 +73,30 @@ else
     @if (result.New == 0)
     {
         <div class="panel notice">
-            <p>The text gave no new question that passed the check, so there is nothing to save. More source text gives
-                more.</p>
+            @if (job.ToReview > 0)
+            {
+                <p>There is nothing to save yet: @Count(job.ToReview, "question") from images
+                    @(job.ToReview == 1 ? "waits" : "wait") for your look. Approve at least one below.</p>
+            }
+            else if (job.Dropped > 0)
+            {
+                <p>You dropped all the questions from images, and there are no others, so there is nothing to save.</p>
+            }
+            else
+            {
+                <p>The text gave no new question that passed the check, so there is nothing to save. More source text
+                    gives more.</p>
+            }
         </div>
     }
     else
     {
         <div class="panel good">
             <p><strong>@Count(result.New, "new question") in @Count(result.Batteries, "new battery", "new batteries").</strong></p>
-            <p>With the questions the research had, there are @Count(result.Pool, "question") to draw from:
+            <p>With the questions the research had, there @(result.Pool == 1 ? "is" : "are") @Count(result.Pool, "question") to draw from:
                 @(result.Pool < QuestionsPerSession ? "not enough for one" : $"{result.Times} times a") session of @QuestionsPerSession.</p>
         </div>
-        @if (job.Finished && result.New < QuestionJob.Target)
+        @if (job.Finished && job.Ready < QuestionJob.Target)
         {
             <div class="panel notice">
                 <p>This is fewer than the goal of @QuestionJob.Target. The text did not give more good questions; more
@@ -101,10 +139,67 @@ else
         </details>
     }
 
+    @if (job.ImagesTotal > 0)
+    {
+        var without = job.ImagesWithout;
+        var unused = job.ImagesUnused;
+        var waiting = job.ImagesWaiting;
+        <div class="panel">
+            <p><strong>@(job.ImagesTotal - waiting) of @Count(job.ImagesTotal, "image") done, with @Count(job.ImageQuestions, "question")
+                from images.</strong></p>
+            @if (job.ImageQuestions > 0)
+            {
+                <p>@job.ImageModel wrote them. Questions from images are often wrong, about one in three in our test, so
+                    none is used until you have looked at it and approved it.</p>
+                <p><strong>@(job.ToReview > 0
+                    ? $"{Count(job.ToReview, "question")} from images {(job.ToReview == 1 ? "waits" : "wait")} for your look."
+                    : "You have looked at all of them.")</strong>
+                    @if (job.Approved + job.Dropped > 0)
+                    {
+                        @($" {job.Approved} to be used, {job.Dropped} dropped.")
+                    }</p>
+                <button type="button" disabled="@saving" @ref="lookButton" @onclick="Look">
+                    @(job.ToReview > 0 ? "Look through them" : "Look through them again")</button>
+            }
+            @if (without + unused.Count > 0)
+            {
+                <p>@Count(without + unused.Count, "image") gave no question.</p>
+            }
+            @if (unused.Count > 0)
+            {
+                <details>
+                    <summary>Show those that could not be used</summary>
+                    <ul>
+                        @foreach (var image in unused)
+                        {
+                            <li>@image.Topic: @image.Description. @image.Reason</li>
+                        }
+                    </ul>
+                </details>
+            }
+            @if (waiting > 0)
+            {
+                <p>@Count(waiting, "image") @(job.Finished
+                    ? (waiting == 1 ? "was" : "were") + " not used."
+                    : (waiting == 1 ? "has" : "have") + " not been asked about yet.")</p>
+                <ImageModelNote Count="waiting" TextModel="@job.Model" OnModel="found => imageModel = found" />
+                @if (job.Finished && imageModel is not null)
+                {
+                    <p>Saving ends the work, and the images can not get questions after that.</p>
+                    <button disabled="@saving" @onclick="RunImages">Make questions from the images</button>
+                }
+            }
+        </div>
+    }
+
     @if (result.New > 0)
     {
         <p>Saving writes a research file where you choose. The questions are also added to LunaStudy as "@job.Title",
             in place of any earlier version with that title. Progress is kept.</p>
+        @if (result.HasImages)
+        {
+            <p>The research has images, so the file is a .zip. Load it in LunaStudy as it is, without unpacking it.</p>
+        }
     }
     @if (note is not null)
     {
@@ -116,12 +211,18 @@ else
             <button class="primary" disabled="@saving" @onclick="SaveAsync">Save</button>
         }
         <button class="quiet" disabled="@saving" @onclick="OnBack">Back to start</button>
+        @if (result.New > 0 && job.ToReview > 0)
+        {
+            <span>@Count(job.ToReview, "question") from images still @(job.ToReview == 1 ? "waits" : "wait") for your
+                look and will be left out. Saving ends the work.</span>
+        }
     </div>
 }
 
 @code {
     private sealed record Result(
-        int New, int Batteries, int Pool, string Times, int Total, int Unasked, IReadOnlyList<NoteStatement> Without);
+        int New, int Batteries, int Pool, string Times, int Total, int Unasked, IReadOnlyList<NoteStatement> Without,
+        bool HasImages);
 
     [Parameter] public int QuestionsPerSession { get; set; }
     [Parameter] public EventCallback OnBack { get; set; }
@@ -130,7 +231,13 @@ else
 
     private Result? summary;
     private bool saving;
+    /// <summary>Whether the image questions are being looked through.</summary>
+    private bool looking;
+    /// <summary>Whether the button that opened the look-through is to get the focus back.</summary>
+    private bool looked;
+    private ElementReference lookButton;
     private string? note;
+    private string? imageModel;
 
     // Nothing else tells this screen of news: what it is given from outside stays the same.
     protected override void OnInitialized() => Run.Changed += Refresh;
@@ -147,8 +254,42 @@ else
         var pool = QuestionBank.Build(pack, Random.Shared).Count;
         // Cut, not rounded, so that it never says more than there is.
         var times = Math.Floor(10.0 * pool / QuestionsPerSession) / 10;
-        return summary = new Result(job.Ready, pack.Batteries.Except(job.OwnBatteries).Count(), pool,
-            times.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture), job.Total, job.Unasked, job.Without);
+        return summary = new Result(job.Usable, pack.Batteries.Except(job.OwnBatteries).Count(), pool,
+            times.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture), job.Total, job.Unasked, job.Without,
+            pack.ImageCount > 0);
+    }
+
+    private void Look()
+    {
+        note = null;
+        looking = true;
+    }
+
+    private void CloseLook() => (looking, looked) = (false, true);
+
+    private void Choice() => summary = null;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!looked) return;
+        looked = false;
+        await lookButton.FocusAsync();
+    }
+
+    private void RunImages()
+    {
+        note = null;
+        try
+        {
+            Run.RunImages(Run.Job!.Model);
+            summary = null;
+            // Turned off again by the screen around this one when the run ends.
+            if (Run.Running) Device.KeepScreenAwake(true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            note = "The questions could not be saved. Check that there is room on this device.";
+        }
     }
 
     private async Task SaveAsync()

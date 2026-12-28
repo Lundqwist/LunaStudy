@@ -31,6 +31,10 @@ public static partial class PdfText
 
     private sealed record Span(string Text, double Left, double Right, double Baseline, double Size);
 
+    /// <summary>The words of a page: those that are level, and where the others are.</summary>
+    /// <param name="Letters">How many letters those have that are not level.</param>
+    private sealed record Words(List<Span> Level, List<(Box Box, double Size)> Turned, int Letters);
+
     /// <summary>Words on one line, from left to right.</summary>
     private sealed record Row(List<Span> Words)
     {
@@ -42,13 +46,48 @@ public static partial class PdfText
     {
         public StringBuilder Text { get; } = new(text);
         public bool Table { get; } = table;
+        /// <summary>The last page it is on, and where on that page.</summary>
+        public int Page { get; private set; }
+        public Box? Box { get; private set; }
+
+        public void Cover(int page, Row row)
+        {
+            var box = new Box(row.Words[0].Left, row.Words.Max(w => w.Right), row.Baseline, row.Baseline + 0.7 * row.Size);
+            Box = page == Page && Box is not null ? Box.And(box) : box;
+            Page = page;
+        }
     }
 
     /// <param name="name">The file name.</param>
-    public static SourceResult Read(string name, byte[] data) =>
-        DocumentRead.Run(name, Damaged, stop => Extract(name, data, stop));
+    /// <param name="drawer">Draws the figures, where that can be done.</param>
+    /// <param name="cancel">Stops the reading and the drawing of figures, which have time limits of their own.</param>
+    /// <exception cref="OperationCanceledException">It was cancelled.</exception>
+    public static SourceResult Read(string name, byte[] data, IPdfDrawer? drawer = null, CancellationToken cancel = default)
+    {
+        // What is left to do when the text has been read, outside its time limit.
+        Func<SourceResult>? rest = null;
+        var unfinished = new SourceResult(name, null, null);
+        var result = DocumentRead.Run(name, Damaged, stop =>
+        {
+            var (problem, then) = Extract(name, data, drawer, cancel, stop);
+            rest = then;
+            return problem ?? unfinished;
+        }, cancel);
+        cancel.ThrowIfCancellationRequested();
+        if (!ReferenceEquals(result, unfinished)) return result;
+        try
+        {
+            return rest!();
+        }
+        catch (Exception e) when (e is not (OutOfMemoryException or OperationCanceledException))
+        {
+            return new SourceResult(name, null, Damaged);
+        }
+    }
 
-    private static SourceResult Extract(string name, byte[] data, CancellationToken stop)
+    /// <summary>A problem with the file, or else what makes the result of it.</summary>
+    private static (SourceResult? Problem, Func<SourceResult>? Then) Extract(
+        string name, byte[] data, IPdfDrawer? drawer, CancellationToken cancel, CancellationToken stop)
     {
         PdfDocument document;
         try
@@ -57,12 +96,20 @@ public static partial class PdfText
         }
         catch (PdfDocumentEncryptedException)
         {
-            return new SourceResult(name, null, "It is protected by a password.");
+            return (new SourceResult(name, null, "It is protected by a password."), null);
         }
 
+        IPdfPages? pages = null;
+        // They are drawn after this, unless the file is given up.
+        var toDraw = false;
         using (document)
+        try
         {
             var blocks = new List<Block>();
+            pages = Open(drawer, data, stop);
+            // For the figures, what is drawn is wanted as it is seen: a shape can be far larger than the part that shows.
+            using var clipped = pages is null ? null : PdfDocument.Open(data, new ParsingOptions { ClipPaths = true });
+            var images = new Pictured(name, pages is not null);
             int empty = 0, broken = 0, length = 0, read = 0;
             var pictures = false;
             for (var number = 1; number <= document.NumberOfPages && length < MaxText; number++)
@@ -73,8 +120,10 @@ public static partial class PdfText
                 {
                     var page = document.GetPage(number);
                     var before = blocks.Count;
-                    var found = Page(page, blocks);
+                    var words = Page(page, blocks);
+                    var found = words.Level.Sum(w => w.Text.Length) + words.Letters;
                     length += found;
+                    images.Page(page, () => Clipped(clipped, number), blocks, before, words, found > 0, stop);
                     if (found > 0) continue;
                     empty++;
                     pictures |= page.GetImages().Any();
@@ -85,26 +134,65 @@ public static partial class PdfText
                     broken++;
                 }
             }
-            if (broken > 0 && broken == read) return new SourceResult(name, null, Damaged);
+            if (broken > 0 && broken == read)
+                return (new SourceResult(name, null, Damaged), null);
 
             var notes = new List<string>();
             if (empty > 0) notes.Add($"{empty} of {document.NumberOfPages} pages had no text, only pictures or nothing.");
             if (broken > 0) notes.Add($"{broken} of {document.NumberOfPages} pages are damaged and were left out.");
             if (read < document.NumberOfPages) notes.Add($"It is very long: only the first {read} pages were read.");
 
-            var text = string.Join("\n\n", blocks.Select(b => DocumentRead.NotHeading(b.Text.ToString()))).Replace("\u00AD", "");
-            return SourceResult.Of(
-                name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name, name, text,
-                notes.Count > 0 ? string.Join(" ", notes) : null,
-                pictures && length == 0 ? Pictures : "It has almost no text.");
+            toDraw = true;
+            return (null, () =>
+            {
+                if (pages is not null) images.Draw(pages, drawer!.Time, read, cancel);
+                var text = images.Text(blocks, read, notes);
+                return SourceResult.Of(
+                    name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name, name, text,
+                    notes.Count > 0 ? string.Join(" ", notes) : null,
+                    pictures && length == 0 ? Pictures : "It has almost no text.", images.Images,
+                    // Without any text the pictures are most likely scanned pages, which cannot be read.
+                    imagesEnough: length > 0);
+            });
+        }
+        finally
+        {
+            if (!toDraw) pages?.Dispose();
         }
     }
 
-    /// <summary>Adds the text of a page to the blocks and returns its length.</summary>
-    private static int Page(Page page, List<Block> blocks)
+    private static Page? Clipped(PdfDocument? document, int number)
+    {
+        try
+        {
+            return document?.GetPage(number);
+        }
+        // What is drawn on the page is then taken as it is.
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Null if there is nothing to draw with, or if the file cannot be drawn.</summary>
+    private static IPdfPages? Open(IPdfDrawer? drawer, byte[] data, CancellationToken stop)
+    {
+        try
+        {
+            return drawer?.Open(data, stop);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Adds the text of a page to the blocks and returns its words.</summary>
+    private static Words Page(Page page, List<Block> blocks)
     {
         var level = new List<Span>();
         var turned = new List<string>();
+        var sideways = new List<(Box, double)>();
         foreach (var word in page.GetWords(NearestNeighbourWordExtractor.Instance))
         {
             var text = Plain(word.Text);
@@ -112,6 +200,7 @@ public static partial class PdfText
             if (word.TextOrientation != TextOrientation.Horizontal)
             {
                 turned.Add(text);
+                sideways.Add((Turned(word), word.Letters.Max(l => l.PointSize)));
                 continue;
             }
             var box = word.BoundingBox;
@@ -126,10 +215,32 @@ public static partial class PdfText
             .Where(s => s is > 0.8 and < 3).Order().ToList();
         var paragraphStep = Math.Max(1.45, steps.Count > 0 ? steps[steps.Count / 2] * 1.25 : 0);
 
-        foreach (var column in Columns(rows, 0)) Paragraphs(column, paragraphStep, blocks);
+        foreach (var column in Columns(rows, 0)) Paragraphs(column, paragraphStep, blocks, page.Number);
         // Text on its side, such as in a margin.
         if (turned.Count > 0) blocks.Add(new Block(string.Join(' ', turned), false));
-        return level.Sum(w => w.Text.Length) + turned.Sum(t => t.Length);
+        return new Words(level, sideways, turned.Sum(t => t.Length));
+    }
+
+    /// <summary>Where a word that is not level stands. Some fonts do not say how tall their letters are, so that it
+    /// has no width when it stands upright: the height is then taken from the size of the letters, from the line
+    /// that they stand on.</summary>
+    private static Box Turned(Word word)
+    {
+        var box = Box.Of(word.BoundingBox);
+        var size = word.Letters.Max(l => l.PointSize);
+        if (size <= 1 || Math.Min(box.Width, box.Height) >= 0.3 * size) return box;
+        foreach (var letter in word.Letters)
+        {
+            var (from, to) = (letter.StartBaseLine, letter.EndBaseLine);
+            var length = Math.Sqrt((to.X - from.X) * (to.X - from.X) + (to.Y - from.Y) * (to.Y - from.Y));
+            if (length <= 0) continue;
+            // Upwards as seen from the letter: a quarter turn from the way it is written.
+            var (x, y) = ((from.Y - to.Y) / length * size, (to.X - from.X) / length * size);
+            foreach (var point in new[] { from, to })
+                box = box.And(new Box(point.X - 0.2 * x, point.X - 0.2 * x, point.Y - 0.2 * y, point.Y - 0.2 * y))
+                    .And(new Box(point.X + 0.75 * x, point.X + 0.75 * x, point.Y + 0.75 * y, point.Y + 0.75 * y));
+        }
+        return box;
     }
 
     /// <summary>Without control characters, and with joined letters such as "fi" as two.</summary>
@@ -249,7 +360,7 @@ public static partial class PdfText
     }
 
     /// <summary>Joins the lines of each paragraph, and writes the rows of a table with "|" between the cells.</summary>
-    private static void Paragraphs(List<Row> rows, double paragraphStep, List<Block> blocks)
+    private static void Paragraphs(List<Row> rows, double paragraphStep, List<Block> blocks, int page)
     {
         var cells = rows.Select(Cells).ToList();
         rows = [.. rows];
@@ -270,6 +381,7 @@ public static partial class PdfText
                 var line = $"| {string.Join(" | ", cells[i].Select(c => c.Text))} |";
                 if (i > 0 && table[i - 1]) blocks[^1].Text.Append('\n').Append(line);
                 else blocks.Add(new Block(line, true));
+                blocks[^1].Cover(page, row);
                 joins = false;
                 continue;
             }
@@ -284,6 +396,7 @@ public static partial class PdfText
                 && blocks[^1].Text[^1] is not ('.' or '!' or '?' or ':');
             if (!ListStart().IsMatch(text) && (near || goesOn)) Join(blocks[^1].Text, text);
             else blocks.Add(new Block(text, false));
+            blocks[^1].Cover(page, row);
             joins = true;
         }
     }
