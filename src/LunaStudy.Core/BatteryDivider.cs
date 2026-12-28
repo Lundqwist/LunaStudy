@@ -22,10 +22,12 @@ public static partial class BatteryDivider
             .Max() + 1;
 
         // Dealt out in turn with each topic's questions next to each other, both the batteries and each topic's
-        // share of them differ by at most one.
+        // share of them differ by at most one. Those on images are dealt first, each topic's next to each other, so
+        // that they too are spread evenly.
         var order = QuestionBank.Shuffle(Enumerable.Range(0, questions.Count), random)
-            .GroupBy(i => (questions[i].Domain, questions[i].Topic))
-            .SelectMany(topic => topic);
+            .GroupBy(i => (Pictured: questions[i].Images.Count > 0, questions[i].Domain, questions[i].Topic))
+            .OrderByDescending(group => group.Key.Pictured)
+            .SelectMany(group => group);
         var result = questions.ToList();
         foreach (var (turn, i) in order.Index())
             result[i] = result[i] with { Battery = $"Battery {first + turn % count}" };

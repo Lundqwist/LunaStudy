@@ -15,6 +15,8 @@ public enum CheckResult
     QuoteNotFound,
     /// <summary>The first round agreed with the marked answer, the second did not.</summary>
     SecondRoundDiffered,
+    /// <summary>The model chose the marked answer of an image question without the image.</summary>
+    ImageNotNeeded,
 }
 
 /// <summary>
@@ -29,6 +31,13 @@ public static partial class AnswerCheck
     private const string CheckerRules =
         """
         You check exam questions against the notes. Be strict. Use only the notes, not what you know yourself.
+        Every condition in the question has to be met by the answer.
+        """;
+
+    private const string ImageCheckerRules =
+        """
+        You check exam questions about an image against the image and the notes around it. Be strict. Use only what is
+        seen in the image and stated in the notes, not what you know yourself.
         Every condition in the question has to be met by the answer.
         """;
 
@@ -78,6 +87,84 @@ public static partial class AnswerCheck
             : CheckResult.SecondRoundDiffered;
     }
 
+    // Looking comes first, as the quote does for text. Then each option is judged on its own, since a model that only
+    // names one option can miss that another is right too.
+    private static readonly object ImageSchema = new
+    {
+        type = "object",
+        properties = new
+        {
+            seen = new { type = "string" },
+            options = new
+            {
+                type = "array",
+                minItems = 4,
+                maxItems = 4,
+                items = new
+                {
+                    type = "object",
+                    properties = new
+                    {
+                        number = new { type = "integer" },
+                        reason = new { type = "string" },
+                        correct = new { type = "boolean" },
+                    },
+                    required = new[] { "number", "reason", "correct" },
+                },
+            },
+            answer = new { type = "integer" },
+        },
+        required = new[] { "seen", "options", "answer" },
+    };
+
+    /// <summary>The check of a question on an image. The model must give the marked answer twice with the image, in
+    /// two orders, and must not give it from the notes alone, as the question would then not need the image.</summary>
+    internal static async Task<CheckResult> CheckImageAsync(
+        Question question, string notes, byte[] image, ILanguageModel model, string name, Random random,
+        CancellationToken cancel)
+    {
+        if (question.CorrectCount != 1) return CheckResult.WrongAnswer;
+
+        var first = QuestionBank.Shuffle(question.Options, random);
+        if (!await PicksAsync(first, [image])) return CheckResult.WrongAnswer;
+        List<Option> second;
+        do second = QuestionBank.Shuffle(question.Options, random);
+        while (second.Count > 1 && second.FindIndex(o => o.Correct) == first.FindIndex(o => o.Correct));
+        if (!await PicksAsync(second, [image])) return CheckResult.SecondRoundDiffered;
+        return await PicksAsync(second, []) ? CheckResult.ImageNotNeeded : CheckResult.Kept;
+
+        async Task<bool> PicksAsync(List<Option> options, IReadOnlyList<byte[]> images)
+        {
+            var prompt = new StringBuilder("Notes:\n").AppendLine(notes)
+                .AppendLine().AppendLine($"Question: {question.Text}");
+            foreach (var (n, o) in options.Index()) prompt.AppendLine($"  {n + 1}) {o.Text}");
+            prompt.AppendLine().AppendLine(images.Count > 0
+                ? """
+                  First write in "seen" what in the image settles the question, read carefully.
+                  Then in "options" take every option in turn, whatever you found before it: give in "reason" one
+                  sentence that holds it against each condition of the question, and in "correct" whether it meets them.
+                  Then give in "answer" the number of the one correct option. Give 0 if the image cannot be read, if it
+                  does not show the answer, if none or more than one option is correct, or if the answer is a number that
+                  is neither printed in the image nor follows exactly from printed numbers.
+                  """
+                : """
+                  The question is about an image that you are not given. Say what the notes alone settle.
+                  First write in "seen" the words of the notes that settle the question, or nothing.
+                  Then in "options" give for every option in "reason" one sentence on it, and in "correct" whether the
+                  notes show it to be correct.
+                  Then give in "answer" the number of the option that the notes show to be correct. Give 0 if the notes
+                  alone do not settle it. Do not guess.
+                  """);
+            var reply = Read(await model.CompleteAsync(
+                images.Count > 0 ? ImageCheckerRules : CheckerRules, prompt.ToString(), ImageSchema, 0, images, name,
+                cancel));
+            if (reply?.Answer is not { } answer || answer < 1 || answer > options.Count || !options[answer - 1].Correct)
+                return false;
+            // With the image no other option may be judged correct either.
+            return images.Count == 0 || (reply.Options ?? []).All(o => o is null || !o.Correct || o.Number == answer);
+        }
+    }
+
     private static async Task<CheckResult> AskAsync(
         string question, List<Option> options, string notes, ILanguageModel model, CancellationToken cancel)
     {
@@ -116,5 +203,7 @@ public static partial class AnswerCheck
         catch (JsonException) { return null; }
     }
 
-    private sealed record Reply(string? Quote, string? Reason, int? Answer);
+    /// <param name="Options">Only asked for of an image: what the model says of each option.</param>
+    private sealed record Reply(string? Quote, string? Reason, int? Answer, List<Verdict?>? Options = null);
+    private sealed record Verdict(int Number, bool Correct);
 }
