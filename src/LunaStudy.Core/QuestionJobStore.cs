@@ -178,7 +178,7 @@ internal sealed class JobState
         && p.Statements.All(s => s is { Text: not null, Questions: not null } && s.Questions.All(IsWhole)))
         && (Images is null || Images.All(i =>
             i is { Domain: not null, Topic: not null, File: not null, Hash: not null, Description: not null,
-                Text: not null, Questions: not null }
+                Text: not null, Questions: not null, Reviewed: not null }
             && i.Questions.All(IsWhole)));
 
     private static bool IsWhole(Question q) => q is { Domain: not null, Topic: not null, Text: not null, Images: not null }
@@ -209,6 +209,9 @@ internal sealed class ImageState
     /// <summary>The part of the notes it stands in.</summary>
     public string Text { get; set; } = "";
     public List<Question> Questions { get; set; } = [];
+    /// <summary>The user's choices by the id of the question: true if approved, false if dropped. A question that
+    /// is not here waits, as all do in files from before there were choices.</summary>
+    public Dictionary<string, bool> Reviewed { get; set; } = [];
     /// <summary>Why it could not be given to a model, or null.</summary>
     public string? Unusable { get; set; }
     public bool Done { get; set; }

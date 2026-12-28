@@ -11,6 +11,8 @@ public sealed class QuestionRun(QuestionJobStore store, OllamaClient ollama)
     private CancellationTokenSource? cancel;
     private Task task = Task.CompletedTask;
     private Pack? finished;
+    /// <summary>The choices about image questions that <see cref="finished"/> was made after.</summary>
+    private int finishedChoices;
     private volatile bool running;
 
     /// <summary>The job, or null if there is none or it is not loaded.</summary>
@@ -121,8 +123,17 @@ public sealed class QuestionRun(QuestionJobStore store, OllamaClient ollama)
     }
 
     /// <summary>The pack with the new questions in batteries. The division is random, so it is made once and kept
-    /// until the job is worked on again or thrown away. Not to be called while it runs.</summary>
-    public Pack Finish() => finished ??= Job!.Finish(Random.Shared);
+    /// until the job is worked on again, an image question is approved or dropped, or the job is thrown away. Not to
+    /// be called while it runs.</summary>
+    public Pack Finish()
+    {
+        if (finished is null || finishedChoices != Job!.Choices)
+        {
+            finishedChoices = Job!.Choices;
+            finished = Job.Finish(Random.Shared);
+        }
+        return finished;
+    }
 
     /// <summary>Stops any run and throws the job away.</summary>
     /// <exception cref="IOException">It could not be removed.</exception>

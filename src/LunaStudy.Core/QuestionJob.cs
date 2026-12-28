@@ -22,6 +22,10 @@ public sealed record JobProgress(int Pass, int Done, int Total, int Ready, int T
 /// <summary>An image no question could be asked for, and why.</summary>
 public sealed record UnusedImage(string Topic, string Description, string Reason);
 
+/// <summary>What the user has said about a question made from an image. Only an approved one gets into the pack.
+/// </summary>
+public enum ReviewState { Waiting, Approved, Dropped }
+
 /// <summary>A statement of the notes, as <see cref="StatementSplitter"/> gives it.</summary>
 public sealed record NoteStatement(string Topic, string Text);
 
@@ -72,6 +76,7 @@ public sealed class QuestionJob
     private readonly Func<PackImage, ImageData?> readImage;
     /// <summary>The questions the pack had from the start.</summary>
     private readonly List<Question> existing;
+    private (Question Question, ReviewState Before)? latest;
 
     internal QuestionJob(JobState state, byte[] packData, Pack pack, Action<JobState> save)
     {
@@ -80,6 +85,7 @@ public sealed class QuestionJob
         this.save = save;
         readImage = pack.ReadImage;
         existing = pack.Questions.ToList();
+        Source = pack;
         Title = pack.Title;
         OwnBatteries = pack.Batteries;
     }
@@ -120,7 +126,91 @@ public sealed class QuestionJob
     public IReadOnlyList<UnusedImage> ImagesUnused =>
         [.. Images.Where(i => i.Unusable is not null).Select(i => new UnusedImage(i.Topic, i.Description, i.Unusable!))];
 
+    /// <summary>The questions made from images, whatever the user has said about them.</summary>
     public int ImageQuestions => Images.Sum(i => i.Questions.Count);
+
+    /// <summary>Those of <see cref="ImageQuestions"/> the user has not yet approved or dropped.</summary>
+    public int ToReview => ImageQuestions - Approved - Dropped;
+
+    public int Approved => Images.Sum(i => i.Questions.Count(q => StateOf(i, q) == ReviewState.Approved));
+
+    public int Dropped => Images.Sum(i => i.Questions.Count(q => StateOf(i, q) == ReviewState.Dropped));
+
+    /// <summary>The new questions that <see cref="Finish"/> takes: those from text, and the approved ones from
+    /// images.</summary>
+    public int Usable => Ready - ImageQuestions + Approved;
+
+    /// <summary>The questions made from images, in an order that stays.</summary>
+    public IReadOnlyList<Question> FromImages => [.. Images.SelectMany(i => i.Questions)];
+
+    /// <summary>The pack the job was started with, which has the images. Not to be changed.</summary>
+    public Pack Source { get; }
+
+    /// <summary>Whether there is a choice for <see cref="Undo"/> to take back.</summary>
+    public bool CanUndo => latest is not null;
+
+    /// <summary>Raised by each choice, so that a finished pack made before it can be told apart.</summary>
+    internal int Choices { get; private set; }
+
+    public ReviewState StateOf(Question question) => StateOf(ImageOf(question), question);
+
+    // The three below save at once, and are not to be called while the job runs. A choice that cannot be saved
+    // is not made.
+
+    /// <exception cref="IOException">It could not be saved.</exception>
+    /// <exception cref="UnauthorizedAccessException">It could not be saved.</exception>
+    public void Approve(Question question) => Choose(question, ReviewState.Approved);
+
+    /// <inheritdoc cref="Approve"/>
+    public void Drop(Question question) => Choose(question, ReviewState.Dropped);
+
+    /// <summary>Takes back the latest choice made since the job was loaded.</summary>
+    /// <returns>The question it was about, or null if there was nothing to take back.</returns>
+    /// <inheritdoc cref="Approve"/>
+    public Question? Undo()
+    {
+        if (latest is not var (question, before)) return null;
+        Set(question, before);
+        latest = null;
+        return question;
+    }
+
+    private void Choose(Question question, ReviewState choice)
+    {
+        var before = StateOf(question);
+        if (before == choice) return;
+        Set(question, choice);
+        latest = (question, before);
+    }
+
+    private void Set(Question question, ReviewState choice)
+    {
+        var image = ImageOf(question);
+        var before = StateOf(image, question);
+        Put(choice);
+        try
+        {
+            save(state);
+        }
+        catch
+        {
+            Put(before);
+            throw;
+        }
+        Choices++;
+
+        void Put(ReviewState value)
+        {
+            if (value == ReviewState.Waiting) image.Reviewed.Remove(question.Id);
+            else image.Reviewed[question.Id] = value == ReviewState.Approved;
+        }
+    }
+
+    private ImageState ImageOf(Question question) => Images.First(i => i.Questions.Contains(question));
+
+    private static ReviewState StateOf(ImageState image, Question question) =>
+        !image.Reviewed.TryGetValue(question.Id, out var approved) ? ReviewState.Waiting
+        : approved ? ReviewState.Approved : ReviewState.Dropped;
 
     /// <summary>The model that was given the images, or empty if none has been.</summary>
     public string ImageModel => state.ImageModel ?? "";
@@ -242,12 +332,13 @@ public sealed class QuestionJob
         });
     }
 
-    /// <summary>A new pack with everything the original had, and the new questions divided into batteries. The job
-    /// is not changed.</summary>
+    /// <summary>A new pack with everything the original had, and the new questions divided into batteries. Of those
+    /// from images only the approved ones are taken. The job is not changed.</summary>
     public Pack Finish(Random random)
     {
         var pack = QuestionJobStore.ReadPack(packData);
-        var made = Statements.SelectMany(s => s.Questions).Concat(Images.SelectMany(i => i.Questions)).ToList();
+        var approved = Images.SelectMany(i => i.Questions.Where(q => StateOf(i, q) == ReviewState.Approved));
+        var made = Statements.SelectMany(s => s.Questions).Concat(approved).ToList();
         var added = BatteryDivider.Divide(made, pack.Batteries, random);
         foreach (var question in added)
         {
