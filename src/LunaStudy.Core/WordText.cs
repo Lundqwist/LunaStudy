@@ -148,14 +148,15 @@ public static partial class WordText
                     Add(marker + OneLine(text), list: true);
                 else Add(DocumentRead.NotHeading(text));
             }
-            After(line, line.Drawings.Count > 0 && (IsCaption(paragraph.PreviousSibling()) || IsCaption(paragraph.NextSibling())));
+            var caption = line.Drawings.Count > 0 ? CaptionOf(paragraph) : null;
+            After(line, caption is not null, FigureCaption(caption));
         }
 
         /// <summary>What a paragraph or table holds beside its own text, and follows it.</summary>
-        private void After(Line line, bool captioned = false)
+        private void After(Line line, bool captioned = false, string description = "")
         {
             foreach (var drawing in line.Drawings)
-                foreach (var block in pictures.Blocks(drawing, part, !margin, captioned))
+                foreach (var block in pictures.Blocks(drawing, part, !margin, captioned, description))
                     Add(block);
             foreach (var box in line.Boxes) Blocks(box);
             foreach (var id in line.Footnotes) Note(footnotes, id, "Footnote");
@@ -290,11 +291,44 @@ public static partial class WordText
             }
         }
 
+        /// <summary>The paragraph that names the pictures of this one: itself, or the one under or above it, or null.
+        /// </summary>
+        private OpenXmlElement? CaptionOf(OpenXmlElement paragraph)
+        {
+            if (IsCaption(paragraph)) return paragraph;
+            var (above, below) = (paragraph.PreviousSibling(), paragraph.NextSibling());
+            if (!IsCaption(below)) return IsCaption(above) ? above : null;
+            // With captions above the pictures, the one below belongs to the next picture.
+            return IsCaption(above) && HasDrawing(below!.NextSibling()) && !HasDrawing(above!.PreviousSibling())
+                ? above
+                : below;
+
+            static bool HasDrawing(OpenXmlElement? element) =>
+                element is not null && element.Descendants().Any(d => d.LocalName is "drawing" or "pict" or "object");
+        }
+
+        /// <summary>The text of a caption that names a figure, or nothing: a table's says nothing of a picture.
+        /// </summary>
+        private static string FigureCaption(OpenXmlElement? caption)
+        {
+            var text = caption is null ? "" : Written(caption);
+            return TypedCaption().IsMatch(text) ? text : "";
+        }
+
+        /// <summary>The text of a paragraph on one line, as it is seen, so without the codes that a number can be made
+        /// with.</summary>
+        private static string Written(OpenXmlElement paragraph)
+        {
+            var line = new Line();
+            Inline(paragraph, line);
+            return OneLine(line.Text.ToString());
+        }
+
         /// <summary>Whether this is the paragraph that names a picture or table, by its style or by how it starts.
         /// </summary>
         private bool IsCaption(OpenXmlElement? paragraph) =>
             paragraph?.LocalName == "p"
-            && (TypedCaption().IsMatch(paragraph.InnerText)
+            && (TypedCaption().IsMatch(Written(paragraph))
                 || Child(Child(paragraph, "pPr"), "pStyle") is { } style && Value(style, "val") is { } id
                 && styles.TryGetValue(id, out var found) && Child(found, "name") is { } name
                 && string.Equals(Value(name, "val"), "caption", StringComparison.OrdinalIgnoreCase));
