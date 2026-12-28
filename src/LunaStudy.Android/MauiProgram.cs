@@ -22,6 +22,8 @@ public static class MauiProgram
             BaseAddress = new Uri("http://127.0.0.1:11434/"),
             Timeout = TimeSpan.FromMinutes(5),
         }));
+        builder.Services.AddSingleton(new QuestionJobStore(Path.Combine(data, "question-job.json")));
+        builder.Services.AddSingleton<QuestionRun>();
         builder.Services.AddTransient<MainPage>();
         return builder.Build();
     }

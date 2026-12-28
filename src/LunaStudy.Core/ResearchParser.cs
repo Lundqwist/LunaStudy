@@ -30,6 +30,13 @@ public static partial class ResearchParser
 
     private const string DefaultTitle = "Study pack";
 
+    /// <summary>The description of a line that is only an image, or null for any other line.</summary>
+    internal static string? ImageDescription(string line) =>
+        ImageLine().Match(line) is { Success: true } image ? Description(image) : null;
+
+    private static string Description(Match image) =>
+        EscapedInDescription().Replace(image.Groups["alt"].Value, "$1").Trim();
+
     /// <param name="images">Gives the bytes of an image file, or null. Without it no image is found.</param>
     public static Pack Parse(string markdown, string fallbackTitle = DefaultTitle, Func<string, byte[]?>? images = null)
     {
@@ -145,8 +152,7 @@ public static partial class ResearchParser
                 var name = file.Length > 80 ? file[..80] + "..." : file;
                 return (null, $"the image \"{name}\" {result.Problem}");
             }
-            var description = EscapedInDescription().Replace(line.Groups["alt"].Value, "$1").Trim();
-            return (new PackImage(file, description, result.Hash), "");
+            return (new PackImage(file, Description(line), result.Hash), "");
         }
 
         Topic AddTopic(string name)

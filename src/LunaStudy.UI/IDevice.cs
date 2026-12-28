@@ -6,7 +6,12 @@ public sealed record PickedFile(string Name, byte[] Data);
 public interface IDevice
 {
     Task<PickedFile?> PickResearchAsync();   // null when cancelled
+    /// <summary>Asks the user where to save <paramref name="data"/>. The chosen file name, or null when
+    /// cancelled. Throws <see cref="IOException"/>, with a message to show, if it cannot be written.</summary>
+    Task<string?> SaveFileAsync(string suggestedName, byte[] data);
     Task OpenLinkAsync(string url);
+    /// <summary>Keeps the screen on, or lets it turn off as usual again.</summary>
+    void KeepScreenAwake(bool on);
 
     /// <summary>Null if the device cannot tell.</summary>
     bool? OllamaInstalled { get; }

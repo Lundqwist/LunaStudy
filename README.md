@@ -14,7 +14,9 @@ A small study program for Windows and Android for certification exams, starting 
 - You are ready after 3 sessions (or 2, your choice) at 90 % or more. "Count passes" chooses how they are
   counted: in total, where a failed session takes nothing away, or in a row, where it sets the count back to 0.
 - Questions can be written fresh for each session by a local model in [Ollama](https://ollama.com/download).
-- New research is a Markdown file you import, or a zip of it with images: see [docs/FORMAT.md](docs/FORMAT.md).
+- A model can also make a large pool of questions once, saved as question batteries to test on.
+- "Use a prepared question file" on the start screen loads new research: a Markdown file, or a zip of it with
+  images, see [docs/FORMAT.md](docs/FORMAT.md). A file with finished questions needs no Ollama.
 - Questions can be based on graphs and pictures. Tap or click one, or press Enter on it, to enlarge it; Esc or
   "Close" goes back.
 
@@ -36,6 +38,18 @@ Tests on the questions you have work in every case.
 The model writes a question, then answers it without seeing the key; questions where the two disagree
 are thrown away. A small model can still be wrong, so check Microsoft Learn when something looks odd.
 Without Ollama the program uses the questions built from the research files. Nothing leaves your computer.
+
+## Making question batteries (needs Ollama)
+
+"Make question batteries" on the start screen goes through all the notes of the chosen research, statement by
+statement, in up to 3 passes that ask different kinds of questions. No new pass is started once there are 300 new
+questions. How many there are in the end depends on the text: a short text gives fewer.
+
+- A long text can take a long while. The work is saved after each round, so it can be stopped, or the app closed,
+  and continued later. Keep the app open and in front while it works.
+- When it is done, or with what is ready after a stop, "Save" writes a research file with the new questions divided
+  into batteries. The same title in LunaStudy gets the new version, and your progress is kept.
+- The result lists the statements that gave no question.
 
 ## Build
 

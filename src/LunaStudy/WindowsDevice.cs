@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
 using LunaStudy.Core;
 using LunaStudy.UI;
 using Microsoft.Win32;
@@ -18,11 +20,44 @@ public sealed class WindowsDevice : IDevice
         return Task.FromResult(picked);
     }
 
+    public Task<string?> SaveFileAsync(string suggestedName, byte[] data)
+    {
+        var name = PackFile.SafeFileName(suggestedName);
+        var ending = Path.GetExtension(name);
+        var dialog = new SaveFileDialog
+        {
+            FileName = name,
+            DefaultExt = ending,
+            Filter = $"Research files (*{ending})|*{ending}",
+        };
+        if (dialog.ShowDialog() != true) return Task.FromResult<string?>(null);
+        try
+        {
+            File.WriteAllBytes(dialog.FileName, data);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new IOException("The file could not be saved. Check that there is room and that you may save there.", e);
+        }
+        return Task.FromResult<string?>(Path.GetFileName(dialog.FileName));
+    }
+
     public Task OpenLinkAsync(string url)
     {
         using var process = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
         return Task.CompletedTask;
     }
+
+    public void KeepScreenAwake(bool on)
+    {
+        // The setting belongs to the thread that made it, so it is always made and undone on the same one.
+        const uint Continuous = 0x80000000, SystemRequired = 0x1, DisplayRequired = 0x2;
+        Application.Current.Dispatcher.Invoke(() =>
+            SetThreadExecutionState(on ? Continuous | SystemRequired | DisplayRequired : Continuous));
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern uint SetThreadExecutionState(uint state);
 
     public bool? OllamaInstalled => FindOllama() is not null;
 

@@ -4,6 +4,10 @@ using System.Text;
 
 namespace LunaStudy.Core;
 
+/// <summary>A research file that has been read and checked, but not yet imported.</summary>
+/// <param name="Import">Imports it, and gives the pack as it was stored.</param>
+public sealed record PreparedPack(Pack Pack, Func<Pack> Import);
+
 /// <summary>Research files: the ones shipped with the app and the ones the user has imported.
 /// An imported zip is kept as a folder with the research file and its images.</summary>
 public sealed class PackLibrary(string builtInFolder, string importFolder)
@@ -28,31 +32,39 @@ public sealed class PackLibrary(string builtInFolder, string importFolder)
     public Pack Import(string file) => Import(Path.GetFileName(file), File.ReadAllBytes(file));
 
     /// <summary>Imports the text of a research file, for places that give a stream and no path.</summary>
-    public Pack Import(string text, string fallbackTitle)
-    {
-        var pack = ResearchParser.Parse(text, fallbackTitle);
-        Require(pack);
-        Store(pack, ".md", text, File.WriteAllText);
-        return pack;
-    }
+    public Pack Import(string text, string fallbackTitle) => Prepare(text, fallbackTitle).Import();
 
     /// <summary>Imports a zip or a research file, told apart by what is in it.</summary>
     /// <param name="name">The file name or title, used if the research has no title.</param>
-    public Pack Import(string name, byte[] data)
+    public Pack Import(string name, byte[] data) => Prepare(name, data).Import();
+
+    /// <summary>Reads and checks a file as <see cref="Import(string, byte[])"/> does, and changes nothing.</summary>
+    public PreparedPack Prepare(string name, byte[] data)
     {
         var extension = Path.GetExtension(name).ToLowerInvariant();
         if (extension is ".md" or ".zip") name = Path.GetFileNameWithoutExtension(name);
         var isZip = data.AsSpan().StartsWith("PK\u0003\u0004"u8) || data.AsSpan().StartsWith("PK\u0005\u0006"u8);
-        if (isZip) return ImportZip(data, name);
+        if (isZip) return PrepareZip(data, name);
         try
         {
-            return Import(Decode(data), name);
+            return Prepare(Decode(data), name);
         }
         // Named as a zip, but neither a zip nor research.
         catch (InvalidDataException e) when (extension == ".zip")
         {
             throw UnreadableZip(e);
         }
+    }
+
+    private PreparedPack Prepare(string text, string fallbackTitle)
+    {
+        var pack = ResearchParser.Parse(text, fallbackTitle);
+        Require(pack);
+        return new PreparedPack(pack, () =>
+        {
+            Store(pack, ".md", text, File.WriteAllText);
+            return pack;
+        });
     }
 
     private static InvalidDataException UnreadableZip(Exception cause) =>
@@ -72,7 +84,7 @@ public sealed class PackLibrary(string builtInFolder, string importFolder)
         }
     }
 
-    private Pack ImportZip(byte[] data, string fallbackTitle)
+    private PreparedPack PrepareZip(byte[] data, string fallbackTitle)
     {
         using var zip = ReadZip(() => new ZipArchive(new MemoryStream(data), ZipArchiveMode.Read));
         // Some Windows tools write "\" in the names. They are only looked up, never used as paths to write to.
@@ -124,26 +136,33 @@ public sealed class PackLibrary(string builtInFolder, string importFolder)
             return bytes;
         });
         Require(pack);
+        // The zip is closed when this returns.
+        pack.ImageSource = file => used.GetValueOrDefault(file);
 
-        var target = Store(pack, "", text, (staging, markdown) =>
+        return new PreparedPack(pack, () =>
         {
-            Directory.CreateDirectory(staging);
-            File.WriteAllText(Path.Combine(staging, PackFile.MarkdownName), markdown);
-            foreach (var (file, bytes) in used)
+            var target = Store(pack, "", text, (staging, markdown) =>
             {
-                var path = Path.Combine(staging, file);
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                File.WriteAllBytes(path, bytes);
-            }
+                Directory.CreateDirectory(staging);
+                File.WriteAllText(Path.Combine(staging, PackFile.MarkdownName), markdown);
+                foreach (var (file, bytes) in used)
+                {
+                    var path = Path.Combine(staging, file);
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    File.WriteAllBytes(path, bytes);
+                }
+            });
+            pack.ImageSource = FolderImages(target);
+            return pack;
         });
-        pack.ImageSource = FolderImages(target);
-        return pack;
     }
 
     private static void Require(Pack pack)
     {
-        if (!pack.Questions.Any() && !pack.Topics.Any(t => t.Notes.Length > 0))
-            throw new InvalidDataException(
+        if (pack.Questions.Any() || pack.Topics.Any(t => t.Notes.Length > 0)) return;
+        if (pack.SkippedQuestions > 0)
+            throw new InvalidDataException("No question in the file could be used.\n" + LoadReport.Problems(pack.Warnings));
+        throw new InvalidDataException(
                 "No research found in the file. It needs \"## Domain\" and \"### Topic\" headings, see docs/FORMAT.md.");
     }
 
