@@ -194,6 +194,16 @@ public sealed class OllamaTests : IDisposable
     }
 
     [Fact]
+    public async Task Models_that_run_somewhere_else_are_left_out()
+    {
+        var status = await Answering(
+            """{"models":[{"name":"big:120b-cloud"},{"name":"big:cloud"},{"name":"mine","remote_host":"https://ollama.com:443","remote_model":"big:120b"},{"name":"qwen3:8b"}]}""")
+            .GetStatusAsync();
+
+        Assert.Equal(["qwen3:8b"], status.Models);
+    }
+
+    [Fact]
     public async Task Only_embedding_models_is_running_without_a_model()
     {
         var status = await Answering("""{"models":[{"name":"nomic-embed-text:latest"}]}""").GetStatusAsync();

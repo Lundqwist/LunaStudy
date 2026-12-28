@@ -41,8 +41,9 @@ Without Ollama the program uses the questions built from the research files.
 
 ## Your data
 
-Questions are made on your own computer, and your notes, files and answers stay there. The app goes to the internet
-only to fetch the web pages you ask for, and to open links you click. Those sites see the visit, as with any browser.
+Questions are made on your own computer, and your notes, files and answers stay there. Models that Ollama runs in
+the cloud are not used. The app goes to the internet only to fetch the web pages you ask for, and to open links you
+click. Those sites see the visit, as with any browser.
 
 ## Making question batteries (needs Ollama)
 
