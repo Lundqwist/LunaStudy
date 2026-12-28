@@ -445,7 +445,7 @@
     private bool Ready => Passes >= data.Settings.PassesNeeded;
     /// <summary>Whether to offer what needs Ollama.</summary>
     private bool CanMakeQuestions => ollamaState == OllamaState.Ready;
-    private bool HasNotes => pack!.Topics.Any(t => t.Notes.Length > 0);
+    private bool HasNotes => pack!.Topics.Any(t => t.Notes.Length > 0 && !t.NoQuestions);
     /// <summary>The model a new job gets: the chosen one, or the suggested one if only built-in is chosen.</summary>
     private string MakingModel =>
         ollama!.Choose(data.Settings.UseOllama ? data.Settings.Model : OllamaClient.SuggestedModel);

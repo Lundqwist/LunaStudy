@@ -87,7 +87,6 @@ public static partial class ResearchBuilder
         string title, IReadOnlyList<(SourceText Source, IReadOnlySet<int> LeftOut)> chosen)
     {
         var sources = chosen.Select(c => c.Source).ToList();
-        var leftOut = new List<string>();
         var areas = sources.Select(source => (Source: source, Sections: Sections(source))).ToList();
         var headings = areas.SelectMany(a => a.Sections).CountBy(s => s.Path[^1], StringComparer.OrdinalIgnoreCase)
             .ToDictionary(StringComparer.OrdinalIgnoreCase);
@@ -122,12 +121,13 @@ public static partial class ResearchBuilder
                 if (domain.Topics.Count == 0) topic.Notes.Append($"Source: {origin}\n\n");
                 topic.Notes.Append(section.Body);
                 domain.Topics.Add(topic);
-                if (chosen[area].LeftOut.Contains(part)) leftOut.Add(topic.Name);
+                topic.NoQuestions = chosen[area].LeftOut.Contains(part);
             }
         }
         pack.Intro = intro.ToString();
         // Read as the saved file will be, so that terms and everything else are the same after a reload.
-        return new ResearchPack(ResearchParser.Parse(ResearchWriter.Write(pack)), leftOut);
+        pack = ResearchParser.Parse(ResearchWriter.Write(pack));
+        return new ResearchPack(pack, [.. pack.Topics.Where(t => t.NoQuestions).Select(t => t.Name)]);
     }
 
     /// <summary>The length of a source, spaces not counted.</summary>

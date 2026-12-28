@@ -284,7 +284,9 @@ public sealed class ResearchPartsTests : IDisposable
         Store().Start(research.Pack, "m", research.LeftOut);
         var copy = File.ReadAllText(Path.ChangeExtension(JobFile, ".pack"));
 
-        Assert.Equal(ResearchWriter.Write(ResearchBuilder.Build("T", [source])), file);
+        // The only difference is the line that says which parts get no questions.
+        Assert.Equal(2, file.Split("\nQuestions: none\n").Length - 1);
+        Assert.Equal(ResearchWriter.Write(ResearchBuilder.Build("T", [source])), file.Replace("\nQuestions: none\n", "\n"));
         Assert.Equal(file, copy);
         foreach (var line in Items("Pre").Split('\n').Concat(Items("Heart").Split('\n')).Concat(Items("Cited").Split('\n')))
             Assert.Contains(line, file);
@@ -337,7 +339,8 @@ public sealed class ResearchPartsTests : IDisposable
     public void AJobFileWithoutTheChoiceStillOpens(bool removeFromAWholeJob)
     {
         var research = TwoOfThree();
-        // A job from before the choice has every part in it.
+        // A job from before the choice has every part in it, and so has its pack.
+        if (!removeFromAWholeJob) foreach (var topic in research.Pack.Topics) topic.NoQuestions = false;
         Store().Start(research.Pack, "m", removeFromAWholeJob ? research.LeftOut : null);
         var state = JsonNode.Parse(File.ReadAllText(JobFile))!.AsObject();
         Assert.Equal(3, state["Version"]!.GetValue<int>());
@@ -479,5 +482,40 @@ public sealed class ResearchPartsTests : IDisposable
         var bank = QuestionBank.Build(job.Finish(new Random(1)), new Random(1));
 
         Assert.DoesNotContain(bank, q => q.Topic == "Further reading");
+    }
+
+    [Fact]
+    public void TheChoiceIsKeptInTheFileAndNoSessionAsksTheModelAboutALeftOutPart()
+    {
+        var source = Source("s", "## Heart\nThe heart pumps blood.\n## Further reading\nA book about the heart.");
+        var pack = ResearchParser.Parse(ResearchWriter.Write(ResearchBuilder.BuildChosen("T", [(source, Places(1))]).Pack));
+
+        Assert.Equal([false, true], pack.Topics.Select(t => t.NoQuestions));
+        Assert.Contains("A book about the heart.", pack.Topics.Last().Notes.ToString());
+        Assert.DoesNotContain("Questions: none", pack.Topics.Last().Notes.ToString());
+        Assert.All(Selection.PickTopics(pack, 20, new PackProgress(), new Random(1)), t => Assert.Equal("Heart", t.Topic.Name));
+        // Also when batteries are made again from the saved research.
+        Assert.Equal(["Further reading"], Store().Start(pack, "m").LeftOut);
+    }
+
+    [Fact]
+    public void ANoteThatSaysTheSameAsTheMarkStaysANote()
+    {
+        var pack = new Pack { Title = "T" };
+        var topic = new Topic { Name = "Interview" };
+        topic.Notes.Append("Questions: none\nThe patient had no questions.");
+        pack.Domains.Add(new Domain { Name = "A", Topics = { topic } });
+
+        var again = ResearchParser.Parse(ResearchWriter.Write(pack)).Topics.Single();
+
+        Assert.False(again.NoQuestions);
+        Assert.StartsWith("Questions: none", again.Notes.ToString());
+    }
+
+    [Fact]
+    public void AFinishedQuestionUnderAMarkedTopicIsStillAsked()
+    {
+        var pack = ResearchParser.Parse("# T\n## A\n### Books\nquestions: NONE\nA book.\n#### Q: Which?\n- [x] This\n- [ ] That");
+        Assert.Equal("Which?", Assert.Single(QuestionBank.Build(pack, new Random(1))).Text);
     }
 }

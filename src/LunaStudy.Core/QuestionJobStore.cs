@@ -16,7 +16,7 @@ public sealed class QuestionJobStore(string path)
 
     /// <summary>Starts a job on a pack, in place of any earlier one.</summary>
     /// <param name="model">The model that is going to write the questions.</param>
-    /// <param name="leftOut">The names of the topics that get no questions.</param>
+    /// <param name="leftOut">The names of the topics that get no questions, besides those the pack says so of.</param>
     /// <exception cref="InvalidDataException">An image of the pack is missing or has changed.</exception>
     public QuestionJob Start(Pack pack, string model, IReadOnlyList<string>? leftOut = null)
     {
@@ -25,6 +25,7 @@ public sealed class QuestionJobStore(string path)
         var saved = ReadPack(data);
         var parts = new List<PartState>();
         var without = new HashSet<string>(leftOut ?? [], StringComparer.Ordinal);
+        without.UnionWith(saved.Topics.Where(t => t.NoQuestions).Select(t => t.Name));
         foreach (var domain in saved.Domains)
             foreach (var topic in domain.Topics.Where(t => !without.Contains(t.Name)))
             {

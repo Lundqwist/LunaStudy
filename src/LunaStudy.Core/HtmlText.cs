@@ -39,6 +39,10 @@ public static partial class HtmlText
         RegexOptions.IgnoreCase)]
     private static partial Regex ToTop();
 
+    /// <summary>A few words and no sentence: what a button says, unlike a text about shares.</summary>
+    [GeneratedRegex(@"^\s*[^.!?:]{0,40}\s*$")]
+    private static partial Regex Label();
+
     /// <summary>All the text of a placeholder that stands there until the real content has been fetched.</summary>
     [GeneratedRegex(@"^\s*(loading|laddar|läser in)\s*(\.+|…)?\s*$", RegexOptions.IgnoreCase)]
     private static partial Regex Loading();
@@ -135,6 +139,7 @@ public static partial class HtmlText
             element.ClassList.Contains("navbar") && element.QuerySelector(".nv-view, .nv-talk, .nv-edit") is not null
             || element.HasAttribute("popover")
                 && element.Id?.Split('-', '_').Contains("share", StringComparer.OrdinalIgnoreCase) == true
+                && Label().IsMatch(element.TextContent)
             || element.ClassList.Any(c => c.Contains("loading", StringComparison.OrdinalIgnoreCase)
                     || c.Contains("spinner", StringComparison.OrdinalIgnoreCase))
                 && Loading().IsMatch(element.TextContent)
