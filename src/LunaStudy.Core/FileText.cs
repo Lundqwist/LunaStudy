@@ -10,10 +10,14 @@ public static class FileText
         [".txt"] = Plain,
         [".html"] = Html,
         [".htm"] = Html,
+        [".pdf"] = PdfText.Read,
+        [".docx"] = WordText.Read,
+        // Only to say that it must be saved as .docx first.
+        [".doc"] = WordText.Read,
     };
 
     /// <summary>The endings that can be read, each with its dot.</summary>
-    public static IReadOnlyCollection<string> Endings => Readers.Keys;
+    public static IReadOnlyCollection<string> Endings { get; } = [.. Readers.Keys.Where(ending => ending != ".doc")];
 
     /// <param name="data">The whole file, or nothing if the device could not read it.</param>
     public static SourceResult Read(string name, byte[] data)

@@ -12,6 +12,7 @@ public sealed partial class WebPages : IDisposable
     private const int MaxSize = 10 * 1024 * 1024;
     private const int MaxRedirects = 10;
     private const string TooLarge = "The page is too large. The limit is 10 MB.";
+    private const string PdfTooLarge = "The PDF is too large to fetch. The limit is 10 MB: download it and add it as a file.";
     private const string NoAnswer = "The page did not answer.";
     private const string NeedsLogin = "The page needs a login.";
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
@@ -30,7 +31,7 @@ public sealed partial class WebPages : IDisposable
         })
         { Timeout = Timeout.InfiniteTimeSpan };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("LunaStudy");
-        http.DefaultRequestHeaders.Accept.ParseAdd("text/html, text/plain;q=0.9, text/markdown;q=0.9, */*;q=0.5");
+        http.DefaultRequestHeaders.Accept.ParseAdd("text/html, text/plain;q=0.9, text/markdown;q=0.9, application/pdf;q=0.9, */*;q=0.5");
     }
 
     public void Dispose() => http.Dispose();
@@ -110,7 +111,7 @@ public sealed partial class WebPages : IDisposable
                 if (status == 429) return Failed("The site has had too many requests. Try again later.");
                 if (status >= 500) return Failed($"The site has a problem (error {status}). Try again later.");
                 if (!response.IsSuccessStatusCode) return Failed($"The site did not give the page (error {status}).");
-                return await ReadAsync(origin, at, response.Content, timeout.Token).ConfigureAwait(false);
+                return await ReadAsync(origin, at, response.Content, timeout).ConfigureAwait(false);
             }
         }
         // Whatever goes wrong with one page, the others are still to be fetched. Android has errors of its own.
@@ -126,22 +127,26 @@ public sealed partial class WebPages : IDisposable
 
     private static bool IsLogin(Uri address) => LoginPage().IsMatch($"{address.Host}{address.AbsolutePath}");
 
-    private static async Task<SourceResult> ReadAsync(string origin, Uri at, HttpContent content, CancellationToken cancel)
+    private static async Task<SourceResult> ReadAsync(string origin, Uri at, HttpContent content, CancellationTokenSource timeout)
     {
         SourceResult Failed(string problem) => new(origin, null, problem);
 
-        if (content.Headers.ContentLength > MaxSize) return Failed(TooLarge);
+        var cancel = timeout.Token;
         var type = content.Headers.ContentType?.MediaType?.ToLowerInvariant();
         var ending = Path.GetExtension(at.AbsolutePath).ToLowerInvariant();
         var html = type is "text/html" or "application/xhtml+xml";
         var plain = type is "text/plain" or "text/markdown" or "text/x-markdown";
+        var pdf = type is "application/pdf" or "application/x-pdf";
         // Some sites do not say what a file is, and then its name has to do.
         if (type is null or "application/octet-stream")
         {
             html = ending is ".html" or ".htm";
             plain = ending is ".md" or ".markdown" or ".txt";
+            pdf = ending is ".pdf";
         }
-        if (!html && !plain && type is not null) return Failed("This type of page cannot be read.");
+        if (!html && !plain && !pdf && type is not null) return Failed("This type of page cannot be read.");
+        var tooLarge = pdf ? PdfTooLarge : TooLarge;
+        if (content.Headers.ContentLength > MaxSize) return Failed(tooLarge);
 
         using var stream = await content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
         var data = new MemoryStream();
@@ -150,8 +155,23 @@ public sealed partial class WebPages : IDisposable
         // Stopped as soon as it is too large, whatever the site said its size was.
         while ((read = await stream.ReadAsync(buffer, cancel).AsTask().WaitAsync(cancel).ConfigureAwait(false)) > 0)
         {
-            if (data.Length + read > MaxSize) return Failed(TooLarge);
+            if (data.Length + read > MaxSize) return Failed(tooLarge);
             data.Write(buffer, 0, read);
+        }
+
+        if (pdf)
+        {
+            // The page has answered. Reading a long PDF has a time limit of its own.
+            timeout.CancelAfter(Timeout.InfiniteTimeSpan);
+            var name = Uri.UnescapeDataString(at.Segments[^1]).Trim('/');
+            var result = await Task.Run(() => PdfText.Read(name, data.ToArray()), cancel).WaitAsync(cancel).ConfigureAwait(false);
+            return result with
+            {
+                Origin = origin,
+                Source = result.Source is { } source
+                    ? source with { Name = source.Name.Length > 0 ? source.Name : origin, Origin = origin }
+                    : null,
+            };
         }
 
         // With no type and no name to go by, what starts as a tag is a page.
@@ -162,9 +182,9 @@ public sealed partial class WebPages : IDisposable
         }
 
         var text = TextBytes.Decode(data.ToArray(), content.Headers.ContentType?.CharSet, html);
-        var name = "";
-        if (html) (name, text) = HtmlText.Read(text);
-        return SourceResult.Of(name.Length > 0 ? name : origin, origin, text,
+        var title = "";
+        if (html) (title, text) = HtmlText.Read(text);
+        return SourceResult.Of(title.Length > 0 ? title : origin, origin, text,
             tooLittle: "The page has almost no text. It may need a login or be built by scripts.");
     }
 }

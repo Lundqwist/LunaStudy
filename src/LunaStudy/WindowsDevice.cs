@@ -26,7 +26,7 @@ public sealed class WindowsDevice : IDevice
         var dialog = new OpenFileDialog
         {
             Multiselect = true,
-            Filter = $"Text and web pages ({types})|{types}|All files (*.*)|*.*",
+            Filter = $"Text, web pages, PDF and Word ({types})|{types}|All files (*.*)|*.*",
         };
         if (dialog.ShowDialog() != true) return [];
         var paths = dialog.FileNames;
