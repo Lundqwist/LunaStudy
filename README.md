@@ -98,8 +98,10 @@ images, such as logos and icons, are left out. Each source says what else did no
 
 Questions from images need a model in Ollama that can see images, marked "vision" on ollama.com. The app says before
 the start which model it uses, or that none can: the images then stay in the notes, and only text questions are made.
-It takes about half a minute per image. Questions from images are more often wrong than those from text, so they are
-worth a look. SVG drawings are shown, but give no questions.
+It takes about a minute per image. Every question is checked several times and dropped at the least doubt, also when
+it asks about colours, maps or values read by eye, so many images give few questions or none. Questions from images
+are still more often wrong than those from text, so they are worth a look. SVG drawings are shown, but give no
+questions.
 
 Before you save, "Make questions from the images" asks about images that were not used, once a model that can see them
 is installed. A research file with images is a .zip: load it in LunaStudy as it is, without unpacking it.

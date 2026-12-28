@@ -84,17 +84,22 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
         First write in "shows" what can be read in the image: its title, its parts, the labels and printed values,
         and how the parts are connected or compare.
         Then say in "facts" whether there is something to learn from it: data, a structure, steps, labels or settings.
-        It is false for a view, a scene or a mood photo, decoration and a logo, and then give no question.
+        It is true for every chart, table and diagram, also a small and simple one with a few boxes and arrows. It is false
+        only for a view, a scene or a mood photo, decoration and a logo, and then give no question.
         Every question must be impossible to answer without looking at the image: ask which is highest or lowest,
         what comes before or after something, what is connected to what, what a cell or label says, how two things
         compare, or how something changes. Never ask what the notes or common knowledge already answer: ask about
         what the image shows and the notes leave out. Someone who knows the notes by heart but has not seen the image
         must not be able to answer: ask about the less obvious parts, not the one anybody would guess.
-        Never ask about colours, layout or how the image looks.
+        Never ask about colours, layout or how the image looks. Never ask for a sum, a difference or a ratio, or what
+        is about twice as large as another.
+        Ask only about what can be read for certain: printed words and numbers, what the axes and the legend name, and
+        differences so large that nobody can see them another way. Never ask about colours, shades or line styles, about
+        where something lies on a map, for a value that has to be read off an axis where no number is printed, or for
+        a number of dots or marks that has to be counted.
         Use only what is seen in the image or stated in the notes. Never guess a value: ask for a number only if that
-        number is printed in the image, and never for a rough or estimated one. Add or subtract only numbers that are
-        printed, never heights or positions read off an axis. Ask which is larger only if the difference is plain to
-        see.
+        number is printed in the image, and never for a rough or estimated one. Ask which is larger only if the
+        difference is plain to see.
         Name what to look at by what it is, such as "In the chart of monthly sales, ...". Never write "the image",
         "the picture", "above" or "below" to point at it.
         The question must not contain the answer, and must not say what only the image should tell.
@@ -117,7 +122,8 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
     private static partial Regex PointsAtImage();
 
     /// <summary>A value that is read off by eye may be read otherwise by the learner.</summary>
-    [GeneratedRegex(@"\b(approximately|roughly|estimated?|ungefär|cirka)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(approximately|approximate|roughly|estimated?|appears? to|ungefär|ungefärlig[at]?|cirka)\b",
+        RegexOptions.IgnoreCase)]
     private static partial Regex Estimate();
 
     public async Task<List<Question>> GenerateAsync(
@@ -258,7 +264,8 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
     /// <param name="notes">The part of the notes the image stands in.</param>
     /// <param name="asked">The questions the image already has. It may grow as questions are kept.</param>
     /// <param name="keep">Told each question as soon as it has passed, so that a cancel loses none.</param>
-    internal async Task WriteForImageAsync(
+    /// <returns>False if the model sees nothing to learn from the image.</returns>
+    internal async Task<bool> WriteForImageAsync(
         string domain, string topic, string notes, PackImage image, byte[] data, int count,
         IReadOnlyList<Question> asked, Action<Question> keep, Random random, CancellationToken cancel)
     {
@@ -277,7 +284,7 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
             ImageWriterRules, prompt.ToString(), ImageSchema, 0.8, [data], writtenBy, cancel);
         var left = count;
         var read = Read<Drafts>(reply);
-        if (read?.Facts == false) return;
+        if (read?.Facts == false) return false;
         foreach (var d in (read?.Questions ?? []).OfType<Draft>())
         {
             if (left == 0) break;
@@ -292,6 +299,7 @@ public sealed partial class QuestionGenerator(ILanguageModel model, string writt
             keep(q);
             left--;
         }
+        return true;
     }
 
     private static bool Holds(string text, string answer) =>
