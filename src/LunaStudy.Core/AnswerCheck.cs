@@ -15,8 +15,13 @@ public enum CheckResult
     QuoteNotFound,
     /// <summary>The first round agreed with the marked answer, the second did not.</summary>
     SecondRoundDiffered,
-    /// <summary>The model chose the marked answer of an image question without the image.</summary>
+    /// <summary>The model guessed the marked answer of an image question twice without the image.</summary>
     ImageNotNeeded,
+    /// <summary>The image question is of a kind the model cannot be trusted with: colours, shades or places on a map.
+    /// </summary>
+    UnreliableKind,
+    /// <summary>Asked without the options, the model did not come to the marked answer of an image question.</summary>
+    FreeAnswerDiffered,
 }
 
 /// <summary>
@@ -87,6 +92,36 @@ public static partial class AnswerCheck
             : CheckResult.SecondRoundDiffered;
     }
 
+    private const string SorterRules = "You sort exam questions about images by what it takes to answer them.";
+
+    private const string ViewerRules = "You answer questions about an image. Look carefully and say only what can be seen or read in it.";
+
+    private const string ComparerRules = "You compare an answer with the options of a question. Be strict.";
+
+    private const string GuesserRules = "You are a clever student taking a test without having seen its picture.";
+
+    // The kinds of question a small model that sees gets wrong again and again, also when it agrees with itself.
+    private static readonly object KindSchema = new
+    {
+        type = "object",
+        properties = new { shade = new { type = "boolean" }, place = new { type = "boolean" } },
+        required = new[] { "shade", "place" },
+    };
+
+    private static readonly object FreeSchema = new
+    {
+        type = "object",
+        properties = new { seen = new { type = "string" }, answer = new { type = "string" } },
+        required = new[] { "seen", "answer" },
+    };
+
+    private static readonly object ChoiceSchema = new
+    {
+        type = "object",
+        properties = new { reason = new { type = "string" }, answer = new { type = "integer" } },
+        required = new[] { "reason", "answer" },
+    };
+
     // Looking comes first, as the quote does for text. Then each option is judged on its own, since a model that only
     // names one option can miss that another is right too.
     private static readonly object ImageSchema = new
@@ -117,8 +152,10 @@ public static partial class AnswerCheck
         required = new[] { "seen", "options", "answer" },
     };
 
-    /// <summary>The check of a question on an image. The model must give the marked answer twice with the image, in
-    /// two orders, and must not give it from the notes alone, as the question would then not need the image.</summary>
+    /// <summary>The check of a question on an image. It must not be of a kind the model cannot be trusted with. The
+    /// model must come to the marked answer on its own, without the options, and pick it twice with the image, in two
+    /// orders. It must not guess it twice without the image, as the question would then not need the image. The
+    /// cheapest way to fail comes first.</summary>
     internal static async Task<CheckResult> CheckImageAsync(
         Question question, string notes, byte[] image, ILanguageModel model, string name, Random random,
         CancellationToken cancel)
@@ -126,44 +163,98 @@ public static partial class AnswerCheck
         if (question.CorrectCount != 1) return CheckResult.WrongAnswer;
 
         var first = QuestionBank.Shuffle(question.Options, random);
-        if (!await PicksAsync(first, [image])) return CheckResult.WrongAnswer;
+        if (await SortedOutAsync()) return CheckResult.UnreliableKind;
+        if (!await AnswersFreelyAsync()) return CheckResult.FreeAnswerDiffered;
+        if (!await PicksAsync(first)) return CheckResult.WrongAnswer;
         List<Option> second;
         do second = QuestionBank.Shuffle(question.Options, random);
         while (second.Count > 1 && second.FindIndex(o => o.Correct) == first.FindIndex(o => o.Correct));
-        if (!await PicksAsync(second, [image])) return CheckResult.SecondRoundDiffered;
-        return await PicksAsync(second, []) ? CheckResult.ImageNotNeeded : CheckResult.Kept;
+        if (!await PicksAsync(second)) return CheckResult.SecondRoundDiffered;
+        return await GuessesAsync(first) && await GuessesAsync(second) ? CheckResult.ImageNotNeeded : CheckResult.Kept;
 
-        async Task<bool> PicksAsync(List<Option> options, IReadOnlyList<byte[]> images)
+        async Task<bool> SortedOutAsync()
+        {
+            var prompt = new StringBuilder("A multiple choice question about the image:\n").AppendLine(question.Text);
+            foreach (var o in first) prompt.AppendLine($"  - {o.Text}");
+            prompt.AppendLine().AppendLine(
+                """
+                Do not answer it. Say what kind of question it is.
+                "shade": Is the answer told only by colours or shades, such as how dark an area is?
+                "place": Does it ask which country, state, county or other part of a geographic map?
+                """);
+            var reply = await model.CompleteAsync(SorterRules, prompt.ToString(), KindSchema, 0, [image], name, cancel);
+            // No answer sorts nothing out, but the other rounds are still to come.
+            return Read<Kind>(reply) is { } kind && (kind.Shade || kind.Place);
+        }
+
+        // Without options there is nothing to be led by, and then a value read by eye often comes out differently.
+        async Task<bool> AnswersFreelyAsync()
+        {
+            var prompt = new StringBuilder($"Question: {question.Text}").AppendLine().AppendLine().AppendLine(
+                """
+                First write in "seen" what in the image settles this, read carefully. Then answer in "answer", as short
+                as you can. If the image does not show it clearly enough to be sure, answer "unknown".
+                """);
+            var free = Read<Free>(
+                await model.CompleteAsync(ViewerRules, prompt.ToString(), FreeSchema, 0, [image], name, cancel));
+            if (string.IsNullOrWhiteSpace(free?.Answer)) return false;
+
+            prompt.Clear().AppendLine($"Question: {question.Text}").AppendLine($"Someone answered: {free.Answer}")
+                .AppendLine();
+            Number(prompt, first);
+            prompt.AppendLine().AppendLine(
+                """
+                Give in "answer" the number of the option that says the same as that answer. A number has to be the
+                same, not merely near. Give 0 if none says the same, or if the answer is unknown.
+                """);
+            var match = await model.CompleteAsync(ComparerRules, prompt.ToString(), ChoiceSchema, 0, [], name, cancel);
+            return IsMarked(Read<Reply>(match), first);
+        }
+
+        async Task<bool> PicksAsync(List<Option> options)
         {
             var prompt = new StringBuilder("Notes:\n").AppendLine(notes)
                 .AppendLine().AppendLine($"Question: {question.Text}");
-            foreach (var (n, o) in options.Index()) prompt.AppendLine($"  {n + 1}) {o.Text}");
-            prompt.AppendLine().AppendLine(images.Count > 0
-                ? """
-                  First write in "seen" what in the image settles the question, read carefully.
-                  Then in "options" take every option in turn, whatever you found before it: give in "reason" one
-                  sentence that holds it against each condition of the question, and in "correct" whether it meets them.
-                  Then give in "answer" the number of the one correct option. Give 0 if the image cannot be read, if it
-                  does not show the answer, if none or more than one option is correct, or if the answer is a number that
-                  is neither printed in the image nor follows exactly from printed numbers.
-                  """
-                : """
-                  The question is about an image that you are not given. Say what the notes alone settle.
-                  First write in "seen" the words of the notes that settle the question, or nothing.
-                  Then in "options" give for every option in "reason" one sentence on it, and in "correct" whether the
-                  notes show it to be correct.
-                  Then give in "answer" the number of the option that the notes show to be correct. Give 0 if the notes
-                  alone do not settle it. Do not guess.
-                  """);
-            var reply = Read(await model.CompleteAsync(
-                images.Count > 0 ? ImageCheckerRules : CheckerRules, prompt.ToString(), ImageSchema, 0, images, name,
-                cancel));
-            if (reply?.Answer is not { } answer || answer < 1 || answer > options.Count || !options[answer - 1].Correct)
-                return false;
-            // With the image no other option may be judged correct either.
-            return images.Count == 0 || (reply.Options ?? []).All(o => o is null || !o.Correct || o.Number == answer);
+            Number(prompt, options);
+            prompt.AppendLine().AppendLine(
+                """
+                First write in "seen" what in the image settles the question, read carefully.
+                Then in "options" take every option in turn, whatever you found before it: give in "reason" one
+                sentence that holds it against each condition of the question, and in "correct" whether it meets them.
+                Then give in "answer" the number of the one correct option. Give 0 if the image cannot be read, if it
+                does not show the answer, if none or more than one option is correct, or if the answer is a number that
+                is neither printed in the image nor follows exactly from printed numbers.
+                """);
+            var reply = Read<Reply>(await model.CompleteAsync(
+                ImageCheckerRules, prompt.ToString(), ImageSchema, 0, [image], name, cancel));
+            // No other option may be judged correct either.
+            return IsMarked(reply, options)
+                && (reply!.Options ?? []).All(o => o is null || !o.Correct || o.Number == reply.Answer);
+        }
+
+        // It has to guess: asked whether the notes settle it, a model says no to what common knowledge answers.
+        async Task<bool> GuessesAsync(List<Option> options)
+        {
+            var prompt = new StringBuilder("Notes:\n").AppendLine(notes)
+                .AppendLine().AppendLine($"Question: {question.Text}");
+            Number(prompt, options);
+            prompt.AppendLine().AppendLine(
+                """
+                The question is about an image that you are not given. Guess from the notes, the wording and common
+                knowledge which option is most likely right. Give its number in "answer"; always guess one.
+                """);
+            var reply = await model.CompleteAsync(GuesserRules, prompt.ToString(), ChoiceSchema, 0, [], name, cancel);
+            return IsMarked(Read<Reply>(reply), options);
         }
     }
+
+    private static void Number(StringBuilder prompt, List<Option> options)
+    {
+        foreach (var (n, o) in options.Index()) prompt.AppendLine($"  {n + 1}) {o.Text}");
+    }
+
+    private static bool IsMarked(Reply? reply, List<Option> options) =>
+        reply?.Answer is { } answer && answer >= 1 && answer <= options.Count && options[answer - 1].Correct;
 
     private static async Task<CheckResult> AskAsync(
         string question, List<Option> options, string notes, ILanguageModel model, CancellationToken cancel)
@@ -179,7 +270,7 @@ public static partial class AnswerCheck
             or if none or more than one option is correct.
             """);
 
-        var reply = Read(await model.CompleteAsync(CheckerRules, prompt.ToString(), Schema, 0, cancel));
+        var reply = Read<Reply>(await model.CompleteAsync(CheckerRules, prompt.ToString(), Schema, 0, cancel));
         if (reply is null) return CheckResult.NoQuote;
         if (reply.Answer is not { } answer || answer < 1 || answer > options.Count || !options[answer - 1].Correct)
             return CheckResult.WrongAnswer;
@@ -197,13 +288,15 @@ public static partial class AnswerCheck
         return Spaces().Replace(MarkdownSign().Replace(text, ""), " ").Trim().ToLowerInvariant();
     }
 
-    private static Reply? Read(string json)
+    private static T? Read<T>(string json) where T : class
     {
-        try { return JsonSerializer.Deserialize<Reply>(json, Json); }
+        try { return JsonSerializer.Deserialize<T>(json, Json); }
         catch (JsonException) { return null; }
     }
 
     /// <param name="Options">Only asked for of an image: what the model says of each option.</param>
     private sealed record Reply(string? Quote, string? Reason, int? Answer, List<Verdict?>? Options = null);
     private sealed record Verdict(int Number, bool Correct);
+    private sealed record Kind(bool Shade, bool Place);
+    private sealed record Free(string? Answer);
 }

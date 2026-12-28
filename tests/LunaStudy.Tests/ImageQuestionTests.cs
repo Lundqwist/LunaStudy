@@ -59,6 +59,11 @@ public sealed partial class ImageQuestionTests : IDisposable
     private sealed record Call(string Prompt, byte[][] Images, string? Model)
     {
         public bool Writes => Prompt.StartsWith("Write ");
+        public bool Sorts => Prompt.StartsWith("A multiple choice question about the image:");
+        public bool AnswersFreely => Images.Length > 0 && Prompt.StartsWith("Question: ");
+        public bool Compares => Prompt.Contains("Someone answered: ");
+        public bool Picks => Images.Length > 0 && Prompt.StartsWith("Notes:");
+        public bool Guesses => Images.Length == 0 && Prompt.StartsWith("Notes:");
     }
 
     /// <summary>Writes new image questions each time, and agrees with them when it is given the image.</summary>
@@ -79,6 +84,16 @@ public sealed partial class ImageQuestionTests : IDisposable
         /// <summary>Whether the check with the image agrees, told which time it is asked from 1.</summary>
         public Func<int, bool> Agrees { get; set; } = _ => true;
         public bool RightWithoutImage { get; set; }
+        /// <summary>Told which guess without the image it is, from 1. Overrides <see cref="RightWithoutImage"/>.
+        /// </summary>
+        public Func<int, bool>? GuessesRight { get; set; }
+        /// <summary>What the question is sorted as.</summary>
+        public bool Shade { get; set; }
+        public bool Place { get; set; }
+        /// <summary>The answer given without the options, and whether it is the same as the marked one.</summary>
+        public string Freely { get; set; } = "What it shows";
+        public bool Same { get; set; } = true;
+        private int guesses;
         public bool Facts { get; set; } = true;
         /// <summary>Whether the check also calls another option right.</summary>
         public bool TwoRight { get; set; }
@@ -127,7 +142,12 @@ public sealed partial class ImageQuestionTests : IDisposable
                         .Select(_ => { var n = ++written; return Question(0, Text(n), Right(n)); }),
                 }));
             }
-            var agrees = images.Count > 0 ? Agrees(++checks) : RightWithoutImage;
+            if (call.Sorts) return Task.FromResult(JsonSerializer.Serialize(new { shade = Shade, place = Place }));
+            if (call.AnswersFreely)
+                return Task.FromResult(JsonSerializer.Serialize(new { seen = "s", answer = Freely }));
+            var agrees = call.Compares ? Same
+                : call.Picks ? Agrees(++checks)
+                : GuessesRight?.Invoke(++guesses) ?? RightWithoutImage;
             var reply = JsonNode.Parse(Agree(call.Prompt, agrees))!;
             if (TwoRight && images.Count > 0)
             {
@@ -150,7 +170,8 @@ public sealed partial class ImageQuestionTests : IDisposable
         {
             var lines = prompt.Split('\n').Select(l => l.Trim()).ToList();
             var at = lines.FindIndex(l => l.StartsWith("Question: "));
-            var right = lines.Skip(at + 1).TakeWhile(l => Regex.IsMatch(l, @"^\d\) "))
+            var right = lines.Skip(at + 1).SkipWhile(l => !Regex.IsMatch(l, @"^\d\) "))
+                .TakeWhile(l => Regex.IsMatch(l, @"^\d\) "))
                 .FirstOrDefault(l => !l.Contains("Wrong"));
             return JsonSerializer.Serialize(new
             {
@@ -187,18 +208,25 @@ public sealed partial class ImageQuestionTests : IDisposable
         Assert.Equal(Eyes, job.ImageModel);
         Assert.All(model.Calls, c => Assert.Equal(Eyes, c.Model));
         Assert.Equal(2, model.Writes.Count());
-        // Each question: written with the image, checked twice with it and once without.
         Assert.All(model.Writes, c => Assert.Equal(Png(1), Assert.Single(c.Images)));
-        Assert.Equal(8, model.Calls.Count(c => !c.Writes && c.Images.Length == 1));
-        Assert.Equal(4, model.Calls.Count(c => !c.Writes && c.Images.Length == 0));
-        Assert.All(model.Calls, c => Assert.Contains("[This image: A chart]", c.Prompt));
+        // Each question: sorted, answered without options and picked twice with the image. The free answer is
+        // compared, and one wrong guess without the image is enough.
+        Assert.Equal(4, model.Calls.Count(c => c.Sorts && c.Images.Length == 1));
+        Assert.Equal(4, model.Calls.Count(c => c.AnswersFreely));
+        Assert.Equal(4, model.Calls.Count(c => c.Compares && c.Images.Length == 0));
+        Assert.Equal(8, model.Calls.Count(c => c.Picks));
+        Assert.Equal(4, model.Calls.Count(c => c.Guesses));
+        Assert.All(model.Calls.Where(c => c.Writes || c.Picks || c.Guesses),
+            c => Assert.Contains("[This image: A chart]", c.Prompt));
+        // What could lead the answer is not given.
+        Assert.All(model.Calls.Where(c => c.AnswersFreely), c => Assert.DoesNotContain("Right ", c.Prompt));
         Assert.All(model.Calls, c => Assert.DoesNotContain("secret", c.Prompt));
         Assert.Contains("Already asked", model.Writes.Last().Prompt);
         Assert.All(Made(job.Finish(new Random(1))), q => Assert.Equal(Eyes, q.WrittenBy));
     }
 
     [Fact]
-    public async Task The_rounds_end_when_one_gives_nothing_new()
+    public async Task The_rounds_end_when_two_in_a_row_give_nothing_new()
     {
         var model = new Fake { Gives = 1 };
         var job = Store().Start(PackOf(TopicWith("Sales", Image(1))), "test:1b");
@@ -206,11 +234,59 @@ public sealed partial class ImageQuestionTests : IDisposable
         await Run(job, model);
 
         Assert.Equal(2, job.ImageQuestions);
-        Assert.Equal(2, model.Writes.Count());
+        Assert.Equal(3, model.Writes.Count());
+    }
+
+    [Fact]
+    public async Task An_image_whose_first_round_gives_nothing_gets_one_more()
+    {
+        var model = new Fake();
+        // The first two drafts fail the first pick, the next ones pass.
+        model.Agrees = n => n > 2;
+        var job = Store().Start(PackOf(TopicWith("Sales", Image(1))), "test:1b");
+
+        await Run(job, model);
+
+        Assert.Equal(4, job.ImageQuestions);
+        Assert.Equal(3, model.Writes.Count());
+    }
+
+    [Fact]
+    public async Task A_question_guessed_right_only_once_without_the_image_is_kept()
+    {
+        var model = new Fake { GuessesRight = n => n % 2 == 1, Gives = 1 };
+        var job = Store().Start(PackOf(TopicWith("Sales", Image(1))), "test:1b");
+
+        await Run(job, model);
+
+        Assert.Equal(2, job.ImageQuestions);
+        Assert.Equal(4, model.Calls.Count(c => c.Guesses));
     }
 
     [Theory]
-    // The first check, the second, and the one without the image that gets it right.
+    [InlineData("shade")]
+    [InlineData("place")]
+    [InlineData("unknown")]
+    [InlineData("other")]
+    public async Task A_question_is_dropped_before_the_picks(string failure)
+    {
+        var model = new Fake
+        {
+            Shade = failure == "shade",
+            Place = failure == "place",
+            Freely = failure == "unknown" ? " " : "What it shows",
+            Same = failure != "other",
+        };
+        var job = Store().Start(PackOf(TopicWith("Sales", Image(1))), "test:1b");
+
+        await Run(job, model);
+
+        Assert.Equal(0, job.ImageQuestions);
+        Assert.DoesNotContain(model.Calls, c => c.Picks || c.Guesses);
+    }
+
+    [Theory]
+    // The first check, the second, and the guesses without the image that both get it right.
     [InlineData("first")]
     [InlineData("second")]
     [InlineData("notes")]
