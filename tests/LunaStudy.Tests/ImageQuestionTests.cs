@@ -90,6 +90,7 @@ public sealed partial class ImageQuestionTests : IDisposable
         /// <summary>What the question is sorted as.</summary>
         public bool Shade { get; set; }
         public bool Place { get; set; }
+        public bool Estimated { get; set; }
         /// <summary>The answer given without the options, and whether it is the same as the marked one.</summary>
         public string Freely { get; set; } = "What it shows";
         public bool Same { get; set; } = true;
@@ -142,7 +143,10 @@ public sealed partial class ImageQuestionTests : IDisposable
                         .Select(_ => { var n = ++written; return Question(0, Text(n), Right(n)); }),
                 }));
             }
-            if (call.Sorts) return Task.FromResult(JsonSerializer.Serialize(new { shade = Shade, place = Place }));
+            if (call.Sorts)
+                return Task.FromResult(call.Prompt.Contains("\"estimate\"")
+                    ? JsonSerializer.Serialize(new { estimate = Estimated })
+                    : JsonSerializer.Serialize(new { shade = Shade, place = Place }));
             if (call.AnswersFreely)
                 return Task.FromResult(JsonSerializer.Serialize(new { seen = "s", answer = Freely }));
             var agrees = call.Compares ? Same
@@ -211,7 +215,7 @@ public sealed partial class ImageQuestionTests : IDisposable
         Assert.All(model.Writes, c => Assert.Equal(Png(1), Assert.Single(c.Images)));
         // Each question: sorted, answered without options and picked twice with the image. The free answer is
         // compared, and one wrong guess without the image is enough.
-        Assert.Equal(4, model.Calls.Count(c => c.Sorts && c.Images.Length == 1));
+        Assert.Equal(8, model.Calls.Count(c => c.Sorts && c.Images.Length == 1));
         Assert.Equal(4, model.Calls.Count(c => c.AnswersFreely));
         Assert.Equal(4, model.Calls.Count(c => c.Compares && c.Images.Length == 0));
         Assert.Equal(8, model.Calls.Count(c => c.Picks));
@@ -266,6 +270,7 @@ public sealed partial class ImageQuestionTests : IDisposable
     [Theory]
     [InlineData("shade")]
     [InlineData("place")]
+    [InlineData("estimate")]
     [InlineData("unknown")]
     [InlineData("other")]
     public async Task A_question_is_dropped_before_the_picks(string failure)
@@ -274,6 +279,7 @@ public sealed partial class ImageQuestionTests : IDisposable
         {
             Shade = failure == "shade",
             Place = failure == "place",
+            Estimated = failure == "estimate",
             Freely = failure == "unknown" ? " " : "What it shows",
             Same = failure != "other",
         };

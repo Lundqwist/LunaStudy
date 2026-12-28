@@ -17,8 +17,8 @@ public enum CheckResult
     SecondRoundDiffered,
     /// <summary>The model guessed the marked answer of an image question twice without the image.</summary>
     ImageNotNeeded,
-    /// <summary>The image question is of a kind the model cannot be trusted with: colours, shades or places on a map.
-    /// </summary>
+    /// <summary>The image question is of a kind the model cannot be trusted with: colours, shades, places on a map or
+    /// values that have to be read by eye.</summary>
     UnreliableKind,
     /// <summary>Asked without the options, the model did not come to the marked answer of an image question.</summary>
     FreeAnswerDiffered,
@@ -100,12 +100,25 @@ public static partial class AnswerCheck
 
     private const string GuesserRules = "You are a clever student taking a test without having seen its picture.";
 
-    // The kinds of question a small model that sees gets wrong again and again, also when it agrees with itself.
-    private static readonly object KindSchema = new
+    // The kinds of question a small model that sees gets wrong again and again, also when it agrees with itself. Each
+    // group is asked about by itself: asked together with the others, a value to be estimated is seen everywhere.
+    private static readonly (string Ask, object Schema)[] Kinds =
+    [
+        ("""
+         "shade": Is the answer told only by colours or shades, such as how dark an area is?
+         "place": Does it ask which country, state, county or other part of a geographic map?
+         """, YesOrNo("shade", "place")),
+        ("""
+         "estimate": Is the answer a value that is printed nowhere in the image, so that it has to be estimated from
+         where a point, line, bar or box lies against an axis? False if it asks which one is highest, lowest or larger.
+         """, YesOrNo("estimate")),
+    ];
+
+    private static object YesOrNo(params string[] names) => new
     {
         type = "object",
-        properties = new { shade = new { type = "boolean" }, place = new { type = "boolean" } },
-        required = new[] { "shade", "place" },
+        properties = names.ToDictionary(n => n, _ => new { type = "boolean" }),
+        required = names,
     };
 
     private static readonly object FreeSchema = new
@@ -174,17 +187,17 @@ public static partial class AnswerCheck
 
         async Task<bool> SortedOutAsync()
         {
-            var prompt = new StringBuilder("A multiple choice question about the image:\n").AppendLine(question.Text);
-            foreach (var o in first) prompt.AppendLine($"  - {o.Text}");
-            prompt.AppendLine().AppendLine(
-                """
-                Do not answer it. Say what kind of question it is.
-                "shade": Is the answer told only by colours or shades, such as how dark an area is?
-                "place": Does it ask which country, state, county or other part of a geographic map?
-                """);
-            var reply = await model.CompleteAsync(SorterRules, prompt.ToString(), KindSchema, 0, [image], name, cancel);
-            // No answer sorts nothing out, but the other rounds are still to come.
-            return Read<Kind>(reply) is { } kind && (kind.Shade || kind.Place);
+            foreach (var (ask, schema) in Kinds)
+            {
+                var prompt = new StringBuilder("A multiple choice question about the image:\n")
+                    .AppendLine(question.Text);
+                foreach (var o in first) prompt.AppendLine($"  - {o.Text}");
+                prompt.AppendLine().AppendLine("Do not answer it. Say what kind of question it is.").AppendLine(ask);
+                var reply = await model.CompleteAsync(SorterRules, prompt.ToString(), schema, 0, [image], name, cancel);
+                // No answer sorts nothing out, but the other rounds are still to come.
+                if (Read<Dictionary<string, bool>>(reply)?.ContainsValue(true) == true) return true;
+            }
+            return false;
         }
 
         // Without options there is nothing to be led by, and then a value read by eye often comes out differently.
@@ -297,6 +310,5 @@ public static partial class AnswerCheck
     /// <param name="Options">Only asked for of an image: what the model says of each option.</param>
     private sealed record Reply(string? Quote, string? Reason, int? Answer, List<Verdict?>? Options = null);
     private sealed record Verdict(int Number, bool Correct);
-    private sealed record Kind(bool Shade, bool Place);
     private sealed record Free(string? Answer);
 }
