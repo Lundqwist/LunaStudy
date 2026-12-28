@@ -29,6 +29,8 @@ public static partial class ResearchParser
     private static partial Regex EscapedInDescription();
 
     private const string DefaultTitle = "Study pack";
+    /// <summary>The line straight under a topic's heading that says to make no questions from it.</summary>
+    internal const string NoQuestions = "Questions: none";
 
     /// <summary>The description of a line that is only an image, or null for any other line.</summary>
     internal static string? ImageDescription(string line) =>
@@ -67,6 +69,12 @@ public static partial class ResearchParser
             {
                 Finish();
                 topic = AddTopic(line[4..].Trim());
+                // Only here: with a blank line before it, it is a note like any other.
+                if (i + 1 < lines.Length && lines[i + 1].Trim().Equals(NoQuestions, StringComparison.OrdinalIgnoreCase))
+                {
+                    topic.NoQuestions = true;
+                    i++;
+                }
             }
             else if (line.StartsWith("## "))
             {

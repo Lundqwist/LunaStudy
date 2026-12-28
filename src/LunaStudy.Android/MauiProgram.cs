@@ -24,6 +24,8 @@ public static class MauiProgram
         }));
         builder.Services.AddSingleton(new QuestionJobStore(Path.Combine(data, "question-job.json")));
         builder.Services.AddSingleton<QuestionRun>();
+        builder.Services.AddSingleton(new WebPages());
+        builder.Services.AddSingleton<ResearchDraft>();
         builder.Services.AddTransient<MainPage>();
         return builder.Build();
     }

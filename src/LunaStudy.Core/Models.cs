@@ -56,6 +56,8 @@ public sealed record Term(string Name, string Definition);
 public sealed class Topic
 {
     public required string Name { get; init; }
+    /// <summary>Whether no questions are to be made from its notes and terms. Those written in the file are asked.</summary>
+    public bool NoQuestions { get; set; }
     public StringBuilder Notes { get; } = new();
     public List<Term> Terms { get; } = [];
     public List<Question> Questions { get; } = [];

@@ -27,6 +27,7 @@ public static partial class ResearchWriter
             {
                 Line("");
                 Line($"### {OneLine(topic.Name)}");
+                if (topic.NoQuestions) Line(ResearchParser.NoQuestions);
                 Block(topic.Notes.ToString());
                 // Term questions are rebuilt from the notes when the file is read.
                 foreach (var question in topic.Questions.Where(q => q.Source != QuestionSource.Term))

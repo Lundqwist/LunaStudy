@@ -22,12 +22,16 @@ public static partial class StatementSplitter
     [GeneratedRegex(@"^(?<indent>\s*)([-*+]|(?<number>\d{1,3})[.)])\s+(\[[ xX]\]\s+)?(?<text>.*)$")]
     private static partial Regex ListItem();
 
-    [GeneratedRegex(@"^\s*(```|~~~)[^`~]*$")]
+    [GeneratedRegex(@"^\s*(?<mark>`{3,}(?=[^`]*$)|~{3,})")]
     private static partial Regex CodeFence();
 
     /// <summary>A line with nothing to ask about: a ruled line, or images and nothing else.</summary>
     [GeneratedRegex(@"^\s*(([-*_]\s*){3,}|\[Image(:[^\]]*)?\]|(!\[(\\.|[^\]\\])*\]\(([^()]|\([^()]*\))*\)\s*)+)$")]
     private static partial Regex Nothing();
+
+    /// <summary>The first line, when it says which file the text came from. An address is a link on its own.</summary>
+    [GeneratedRegex(@"^Source: [^|]+\.(pdf|docx|md|markdown|txt|html?)$", RegexOptions.IgnoreCase)]
+    private static partial Regex SourceFile();
 
     /// <summary>A link on its own, or one after a word that only says it is a link. Other text before a link is
     /// something to ask about.</summary>
@@ -113,8 +117,10 @@ public static partial class StatementSplitter
         private Found? unusedHeader;
         private (int Indent, Found Found)? unusedItem;
         private bool itemOpen;
-        private bool inCode;
+        /// <summary>What the open code block started with, or null outside one.</summary>
+        private string? fence;
         private int part;
+        private bool started;
 
         public List<Found> Read(IReadOnlyList<string> parts)
         {
@@ -136,6 +142,7 @@ public static partial class StatementSplitter
                     part = number;
                 }
                 Read(line, i + 1 < lines.Count ? lines[i + 1].Text : "");
+                started |= line.Length > 0;
             }
             EndAll();
             return found;
@@ -155,20 +162,21 @@ public static partial class StatementSplitter
                 EndAll();
                 found.Add(new Found(part, "", trimmed[FactMark.Length..].Trim(), true));
             }
-            else if (CodeFence().IsMatch(line))
+            else if (fence is null ? CodeFence().IsMatch(line) : trimmed.Length >= fence.Length && trimmed.All(c => c == fence[0]))
             {
                 EndParagraph();
                 EndItem();
-                inCode = !inCode;
+                fence = fence is null ? CodeFence().Match(line).Groups["mark"].Value : null;
             }
             // In a code block a "#" starts a comment and not a heading.
-            else if (inCode) Continue(trimmed);
+            else if (fence is not null) Continue(trimmed);
             else if (Heading().Match(line) is { Success: true } title)
             {
                 EndAll();
                 heading = title.Groups["text"].Value;
             }
-            else if (Nothing().IsMatch(line) || LinkOnly().IsMatch(line) || TableRule().IsMatch(line))
+            else if (Nothing().IsMatch(line) || LinkOnly().IsMatch(line) || !started && SourceFile().IsMatch(line)
+                || TableRule().IsMatch(line))
             {
                 EndParagraph();
                 EndItem();
@@ -203,15 +211,18 @@ public static partial class StatementSplitter
                 if (indent > unusedItem?.Indent) unusedItem = null;
                 DropItem();
                 items.RemoveAll(open => open.Indent >= indent);
-                items.Add((indent, item.Groups["text"].Value.Trim()));
+                items.Add((indent, Plain(item.Groups["text"].Value.Trim())));
                 itemOpen = true;
             }
             else if (itemOpen)
             {
-                items[^1] = (items[^1].Indent, $"{items[^1].Text} {trimmed}");
+                items[^1] = (items[^1].Indent, $"{items[^1].Text} {Plain(trimmed)}");
             }
-            else Continue(trimmed);
+            else Continue(Plain(trimmed));
         }
+
+        /// <summary>Without the mark that says that a line is not a heading.</summary>
+        private static string Plain(string line) => line.StartsWith("\\#", StringComparison.Ordinal) ? line[1..] : line;
 
         /// <summary>Adds a line to the paragraph, or starts one with it.</summary>
         private void Continue(string line)

@@ -95,7 +95,7 @@ public static class Selection
         foreach (var (name, wanted) in PerDomain(pack.Domains, count))
         {
             var domain = pack.Domains.First(d => d.Name == name);
-            var topics = QuestionBank.Shuffle(domain.Topics.Where(t => t.Notes.Length > 0), random)
+            var topics = QuestionBank.Shuffle(domain.Topics.Where(t => t.Notes.Length > 0 && !t.NoQuestions), random)
                 .OrderByDescending(t => progress.ErrorRate(t.Name))
                 .ToList();
             for (var i = 0; i < wanted && topics.Count > 0; i++)

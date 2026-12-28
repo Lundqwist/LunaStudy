@@ -45,14 +45,15 @@ public sealed class QuestionRun(QuestionJobStore store, OllamaClient ollama)
     }
 
     /// <summary>Saves a new job for a pack, in place of any earlier one. <see cref="Run"/> starts the work.</summary>
+    /// <param name="leftOut">The names of the topics that get no questions.</param>
     /// <exception cref="InvalidDataException">An image of the pack is missing or has changed.</exception>
     /// <exception cref="IOException">The job could not be saved.</exception>
     /// <exception cref="UnauthorizedAccessException">The job could not be saved.</exception>
-    public async Task StartAsync(Pack pack, string model)
+    public async Task StartAsync(Pack pack, string model, IReadOnlyList<string>? leftOut = null)
     {
         await StopAsync();
         Forget();
-        Job = await Task.Run(() => store.Start(pack, model));
+        Job = await Task.Run(() => store.Start(pack, model, leftOut));
     }
 
     /// <summary>Works on the job in the background, until it is finished, fails or is stopped.</summary>

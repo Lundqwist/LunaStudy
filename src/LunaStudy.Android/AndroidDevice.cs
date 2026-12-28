@@ -127,10 +127,12 @@ public sealed class AndroidDevice : IDevice
         else window?.ClearFlags(Android.Views.WindowManagerFlags.KeepScreenOn);
     });
 
-    // An app cannot see what another has installed or start it. An answer from Ollama is the check.
-    public bool? OllamaInstalled => null;
+    // The Android app is only for taking tests. Research and questions are made on a computer.
+    public bool MakesQuestions => false;
 
-    public bool CanInstallOllama => false;
+    public Task<IReadOnlyList<PickedFile>> PickSourcesAsync() => Task.FromResult<IReadOnlyList<PickedFile>>([]);
+
+    public bool? OllamaInstalled => false;
 
     public Task<bool> StartOllamaAsync() => Task.FromResult(false);
 }

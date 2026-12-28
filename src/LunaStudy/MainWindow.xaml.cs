@@ -33,6 +33,8 @@ public partial class MainWindow : Window
         }));
         services.AddSingleton(new QuestionJobStore(Path.Combine(data, "question-job.json")));
         services.AddSingleton<QuestionRun>();
+        services.AddSingleton(new WebPages());
+        services.AddSingleton<ResearchDraft>();
         View.Services = services.BuildServiceProvider();
 
         // Keep the browser's cache out of the program folder, which may be read-only.

@@ -48,6 +48,9 @@ Written by: qwen3:14b
   same name continues the first one, and the first percentage counts.
 - `###` is a topic. Put notes, terms and questions under it. Notes come before the first question. Without
   `##` and `###`, questions go to an area and topic called "General".
+- `Questions: none` on the line straight after a `###` heading, with no blank line between, means that no
+  questions are made from that topic's notes and terms, as for a list of references. Finished questions under it
+  are still asked.
 - A line in the notes or introduction that starts with `#` would be read as a heading, also inside a code
   block. Put a backslash before it: `\# not a heading`. One backslash is removed when the file is read, so
   write `\\# x` to keep `\# x`.

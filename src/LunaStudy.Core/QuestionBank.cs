@@ -12,8 +12,9 @@ public static class QuestionBank
         var questions = pack.Questions.ToList();
         foreach (var domain in pack.Domains)
         {
-            var domainTerms = domain.Topics.SelectMany(t => t.Terms).ToList();
-            foreach (var topic in domain.Topics)
+            var topics = domain.Topics.Where(t => !t.NoQuestions).ToList();
+            var domainTerms = topics.SelectMany(t => t.Terms).ToList();
+            foreach (var topic in topics)
                 foreach (var term in topic.Terms)
                 {
                     // Prefer wrong answers from the same topic: they are the ones easily mixed up.

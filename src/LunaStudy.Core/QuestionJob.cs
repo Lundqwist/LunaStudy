@@ -82,6 +82,9 @@ public sealed class QuestionJob
     /// <summary>Whether there is nothing more to do: all passes are made, or there are enough questions.</summary>
     public bool Finished => state.Finished;
 
+    /// <summary>The topics that get no questions, as the user chose. They are in the notes all the same.</summary>
+    public IReadOnlyList<string> LeftOut => state.LeftOut;
+
     /// <summary>The number of new questions.</summary>
     public int Ready => Statements.Sum(s => s.Questions.Count);
 

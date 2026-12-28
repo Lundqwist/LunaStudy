@@ -20,6 +20,32 @@ public sealed class WindowsDevice : IDevice
         return Task.FromResult(picked);
     }
 
+    public async Task<IReadOnlyList<PickedFile>> PickSourcesAsync()
+    {
+        var types = string.Join(";", FileText.Endings.Select(ending => "*" + ending));
+        var dialog = new OpenFileDialog
+        {
+            Multiselect = true,
+            Filter = $"Text, web pages, PDF and Word ({types})|{types}|All files (*.*)|*.*",
+        };
+        if (dialog.ShowDialog() != true) return [];
+        var paths = dialog.FileNames;
+        // Not on the screen's thread, so that large files do not freeze it.
+        return await Task.Run(() => paths.Select(path => new PickedFile(Path.GetFileName(path), ReadOrNothing(path))).ToList());
+    }
+
+    private static byte[] ReadOrNothing(string path)
+    {
+        try
+        {
+            return File.ReadAllBytes(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
     public Task<string?> SaveFileAsync(string suggestedName, byte[] data)
     {
         var name = PackFile.SafeFileName(suggestedName);
@@ -61,7 +87,7 @@ public sealed class WindowsDevice : IDevice
 
     public bool? OllamaInstalled => FindOllama() is not null;
 
-    public bool CanInstallOllama => true;
+    public bool MakesQuestions => true;
 
     public Task<bool> StartOllamaAsync()
     {

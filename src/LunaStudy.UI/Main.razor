@@ -8,6 +8,7 @@
 @inject QuestionRun Run
 @inject IDevice Device
 @inject BackButton BackButton
+@inject ResearchDraft Draft
 
 <header class="site-header">
     <div class="site-header-inner">
@@ -37,10 +38,17 @@
     {
         <QuestionMaker QuestionsPerSession="data.Settings.QuestionsPerSession" OnBack="Home" OnSaved="Saved" />
     }
+    else if (screen == Screen.Research)
+    {
+        <Research Packs="packs" Waiting="@(Run.Job?.Title)" JobUnread="jobUnread" Busy="busy"
+                  OnStart="MakeResearchAsync" OnBack="Home" />
+    }
     else if (pack is null)
     {
         <p>No research files were found. Load one to start.</p>
         @PreparedFileChoice
+        @NewResearchChoice
+        @JobChoice
     }
     else if (screen == Screen.Home)
     {
@@ -75,34 +83,23 @@
         </div>
 
         @PreparedFileChoice
+        @NewResearchChoice
 
         @if (ollamaState == OllamaState.NotFound)
         {
             <div class="panel notice">
                 <h3>Test-only mode</h3>
-                @if (Device.CanInstallOllama)
-                {
-                    <p>LunaStudy can write new questions for every session with a language model that runs on your own computer.
-                        Ollama was not found. It is free, and nothing you study leaves your machine.</p>
-                    <p>1. Install and start Ollama.<br />
-                        2. Run <code>ollama pull @OllamaClient.SuggestedModel</code> (about 9 GB), or
-                        <code>ollama pull @OllamaClient.SmallModel</code> on a smaller computer.</p>
-                }
-                else
-                {
-                    <p>Making questions needs Ollama on this device.</p>
-                }
+                <p>LunaStudy can write new questions for every session with a language model that runs on your own computer.
+                    Ollama was not found. It is free. The questions are made on your own computer, and your notes,
+                    files and answers stay there.</p>
+                <p>1. Install and start Ollama.<br />
+                    2. Run <code>ollama pull @OllamaClient.SuggestedModel</code> (about 9 GB), or
+                    <code>ollama pull @OllamaClient.SmallModel</code> on a smaller computer.</p>
                 <div class="row">
-                    @if (Device.CanInstallOllama)
-                    {
-                        <button @onclick="@(() => Open(OllamaClient.DownloadUrl))">Download Ollama</button>
-                    }
+                    <button @onclick="@(() => Open(OllamaClient.DownloadUrl))">Download Ollama</button>
                     <button class="quiet" @onclick="CheckOllamaAsync">Check again</button>
                 </div>
-                @if (Device.CanInstallOllama)
-                {
-                    <p class="muted small">Until then the built-in questions are used.</p>
-                }
+                <p class="muted small">Until then the built-in questions are used.</p>
             </div>
         }
         else if (ollamaState == OllamaState.NotRunning)
@@ -129,54 +126,7 @@
             </div>
         }
 
-        @if (jobUnread)
-        {
-            <div class="panel notice">
-                <p>The saved question job could not be read. Check that there is room and that LunaStudy may open its folders.</p>
-                <div class="row">
-                    <button class="quiet" @onclick="LoadJob">Try again</button>
-                </div>
-            </div>
-        }
-        else if (Run.Job is { } job)
-        {
-            @* Without Ollama nothing about making questions is shown, but what is made can still be saved. *@
-            @if (CanMakeQuestions || job.Ready > 0)
-            {
-                <h2>Question batteries</h2>
-                <div class="panel">
-                    <p><strong>@job.Title</strong></p>
-                    <p>@Questions(job.Ready) ready. @(job.Finished ? "The work is done." : "The work stopped before the end, and is saved.")</p>
-                    <div class="row">
-                        @if (!job.Finished && CanMakeQuestions)
-                        {
-                            <button class="primary" disabled="@busy" @onclick="ContinueMakingAsync">Continue making questions</button>
-                        }
-                        @if (job.Ready > 0)
-                        {
-                            <button disabled="@busy" @onclick="ShowQuestions">Use the @(job.Ready == 1 ? "ready question" : $"{job.Ready} ready questions")</button>
-                        }
-                        else if (job.Finished)
-                        {
-                            <button disabled="@busy" @onclick="ShowQuestions">See the result</button>
-                        }
-                        <button class="quiet" disabled="@busy" @onclick="ThrowAwayAsync">@(confirmThrow ? "Click again to throw away" : "Throw away")</button>
-                    </div>
-                </div>
-            }
-        }
-        else if (CanMakeQuestions && HasNotes)
-        {
-            <h2>Question batteries</h2>
-            <div class="panel">
-                <p>Make a large pool of new questions from all the notes of this research, divided into batteries to test on.
-                    The goal is @QuestionJob.Target questions; how many there will be depends on the text.</p>
-                <div class="row">
-                    <button disabled="@busy" @onclick="MakeAsync">Make question batteries</button>
-                </div>
-                <p class="muted small">Written by @MakingModel. A long text can take a long while.</p>
-            </div>
-        }
+        @JobChoice
 
         <h2>Settings</h2>
         <div class="panel">
@@ -374,7 +324,7 @@
 <footer class="site-footer">lundqwist.se</footer>
 
 @code {
-    private enum Screen { Home, Writing, Quiz, Result, Questions }
+    private enum Screen { Home, Writing, Quiz, Result, Questions, Research }
 
     private const string NotLoaded =
         "The research file could not be loaded. Check that it can be opened and that there is room to save it.";
@@ -383,8 +333,72 @@
         <div class="row">
             <button disabled="@busy" @onclick="ImportAsync">Use a prepared question file</button>
         </div>
-        <p class="muted small">A .md or .zip file with questions already made. No Ollama is needed.</p>
+        <p class="muted small">A .md or .zip file with questions already made.@(Device.MakesQuestions ? " No Ollama is needed." : "")</p>
     </div>;
+
+    private RenderFragment NewResearchChoice => @<text>
+        @if (CanMakeQuestions)
+        {
+            <div class="panel">
+                <div class="row">
+                    <button disabled="@busy" @onclick="NewResearch">New research</button>
+                </div>
+                <p class="muted small">Make questions from web pages and your own files.</p>
+            </div>
+        }
+    </text>;
+
+    /// <summary>The waiting question job, or the choice to make one from the notes of the research.</summary>
+    private RenderFragment JobChoice => @<text>
+    @if (jobUnread)
+    {
+        <div class="panel notice">
+            <p>The saved question job could not be read. Check that there is room and that LunaStudy may open its folders.</p>
+            <div class="row">
+                <button class="quiet" @onclick="LoadJob">Try again</button>
+            </div>
+        </div>
+    }
+    else if (Run.Job is { } job)
+    {
+        @* Without Ollama nothing about making questions is shown, but what is made can still be saved. *@
+        @if (CanMakeQuestions || job.Ready > 0)
+        {
+            <h2>Question batteries</h2>
+            <div class="panel">
+                <p><strong>@job.Title</strong></p>
+                <p>@Questions(job.Ready) ready. @(job.Finished ? "The work is done." : "The work stopped before the end, and is saved.")</p>
+                <div class="row">
+                    @if (!job.Finished && CanMakeQuestions)
+                    {
+                        <button class="primary" disabled="@busy" @onclick="ContinueMakingAsync">Continue making questions</button>
+                    }
+                    @if (job.Ready > 0)
+                    {
+                        <button disabled="@busy" @onclick="ShowQuestions">Use the @(job.Ready == 1 ? "ready question" : $"{job.Ready} ready questions")</button>
+                    }
+                    else if (job.Finished)
+                    {
+                        <button disabled="@busy" @onclick="ShowQuestions">See the result</button>
+                    }
+                    <button class="quiet" disabled="@busy" @onclick="ThrowAwayAsync">@(confirmThrow ? "Click again to throw away" : "Throw away")</button>
+                </div>
+            </div>
+        }
+    }
+    else if (CanMakeQuestions && pack is not null && HasNotes)
+    {
+        <h2>Question batteries</h2>
+        <div class="panel">
+            <p>Make a large pool of new questions from all the notes of this research, divided into batteries to test on.
+                The goal is @QuestionJob.Target questions; how many there will be depends on the text.</p>
+            <div class="row">
+                <button disabled="@busy" @onclick="MakeAsync">Make question batteries</button>
+            </div>
+            <p class="muted small">Written by @MakingModel. A long text can take a long while.</p>
+        </div>
+    }
+    </text>;
 
     private readonly Random random = new();
     private Screen screen;
@@ -397,7 +411,7 @@
     private string battery = "";
     private PackProgress progress = new();
     private OllamaStatus? ollama;
-    /// <summary>Null until Ollama has been asked the first time.</summary>
+    /// <summary>Null until Ollama has been asked the first time, and always on a device that only takes tests.</summary>
     private OllamaState? ollamaState;
     private bool starting;
     private string? message;
@@ -431,7 +445,7 @@
     private bool Ready => Passes >= data.Settings.PassesNeeded;
     /// <summary>Whether to offer what needs Ollama.</summary>
     private bool CanMakeQuestions => ollamaState == OllamaState.Ready;
-    private bool HasNotes => pack!.Topics.Any(t => t.Notes.Length > 0);
+    private bool HasNotes => pack!.Topics.Any(t => t.Notes.Length > 0 && !t.NoQuestions);
     /// <summary>The model a new job gets: the chosen one, or the suggested one if only built-in is chosen.</summary>
     private string MakingModel =>
         ollama!.Choose(data.Settings.UseOllama ? data.Settings.Model : OllamaClient.SuggestedModel);
@@ -482,6 +496,7 @@
 
     private async Task CheckOllamaAsync()
     {
+        if (!Device.MakesQuestions) return;
         ollama = await Ollama.GetStatusAsync();
         ollamaState = ollama.State(Device.OllamaInstalled);
         Ollama.Model = ollama.Choose(data.Settings.Model);
@@ -489,13 +504,34 @@
 
     private void LoadJob()
     {
+        if (!Device.MakesQuestions) return;
         jobUnread = !Run.TryLoad();
         if (Run.LoadWarning is { } warning) message = warning;
     }
 
-    private async Task MakeAsync()
+    private Task MakeAsync() => StartJobAsync(pack!);
+
+    private void NewResearch()
     {
-        if (busy) return;
+        message = null;
+        replacing = null;
+        confirmReset = false;
+        confirmThrow = false;
+        screen = Screen.Research;
+    }
+
+    /// <summary>A job that is waiting is never written over.</summary>
+    private async Task MakeResearchAsync(ResearchPack research)
+    {
+        LoadJob();
+        if (jobUnread || Run.Job is not null) return;
+        if (await StartJobAsync(research.Pack, research.LeftOut)) Draft.Clear();
+    }
+
+    /// <returns>False if no job was started, with the reason in the message.</returns>
+    private async Task<bool> StartJobAsync(Pack research, IReadOnlyList<string>? leftOut = null)
+    {
+        if (busy) return false;
         busy = true;
         message = null;
         confirmReset = false;
@@ -505,11 +541,12 @@
             if (!CanMakeQuestions)
             {
                 message = "Ollama does not answer, so no questions can be made now.";
-                return;
+                return false;
             }
             var model = MakingModel;
-            await Run.StartAsync(pack!, model);
+            await Run.StartAsync(research, model, leftOut);
             StartRun(model);
+            return true;
         }
         catch (InvalidDataException e)
         {
@@ -525,6 +562,7 @@
             busy = false;
             showNotice = message is not null;
         }
+        return false;
     }
 
     private async Task ContinueMakingAsync()
@@ -656,8 +694,8 @@
             if (questions is null)
             {
                 message = poolSize > 0
-                    ? $"There {(poolSize == 1 ? "is" : "are")} only {Questions(poolSize)} here, and no new combination of {data.Settings.QuestionsPerSession} was found. Choose fewer questions per session, or load or make more questions."
-                    : ollamaState == OllamaState.NotFound && !Device.CanInstallOllama
+                    ? $"There {(poolSize == 1 ? "is" : "are")} only {Questions(poolSize)} here, and no new combination of {data.Settings.QuestionsPerSession} was found. Choose fewer questions per session, or load {(Device.MakesQuestions ? "or make " : "")}more questions."
+                    : !Device.MakesQuestions
                         ? "This research file has no questions of its own. A prepared file with questions is needed."
                         : "This research file has no questions of its own. Start Ollama so they can be written.";
                 screen = Screen.Home;
@@ -911,7 +949,7 @@
         Change(s => s.Pack = added.Title);
         LoadPacks(added.Title);
         message = LoadReport.Loaded(added, data.Settings.QuestionsPerSession, CanMakeQuestions && data.Settings.UseOllama,
-            CanMakeQuestions && Run.Job is null && HasNotes);
+            CanMakeQuestions && Run.Job is null && HasNotes, Device.MakesQuestions);
     }
 
     private void ResetProgress()
