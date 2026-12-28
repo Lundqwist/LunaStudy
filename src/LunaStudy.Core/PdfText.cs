@@ -93,7 +93,8 @@ public static partial class PdfText
             if (read < document.NumberOfPages) notes.Add($"It is very long: only the first {read} pages were read.");
 
             var text = string.Join("\n\n", blocks.Select(b => b.Text.ToString())).Replace("\u00AD", "");
-            return SourceResult.Of(Path.GetFileNameWithoutExtension(name), name, text,
+            return SourceResult.Of(
+                name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name, name, text,
                 notes.Count > 0 ? string.Join(" ", notes) : null,
                 pictures ? Pictures : "It has almost no text.");
         }

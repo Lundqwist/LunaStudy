@@ -22,7 +22,7 @@ public static partial class StatementSplitter
     [GeneratedRegex(@"^(?<indent>\s*)([-*+]|(?<number>\d{1,3})[.)])\s+(\[[ xX]\]\s+)?(?<text>.*)$")]
     private static partial Regex ListItem();
 
-    [GeneratedRegex(@"^\s*(```|~~~)[^`~]*$")]
+    [GeneratedRegex(@"^\s*(?<mark>`{3,}(?=[^`]*$)|~{3,})")]
     private static partial Regex CodeFence();
 
     /// <summary>A line with nothing to ask about: a ruled line, or images and nothing else.</summary>
@@ -117,7 +117,8 @@ public static partial class StatementSplitter
         private Found? unusedHeader;
         private (int Indent, Found Found)? unusedItem;
         private bool itemOpen;
-        private bool inCode;
+        /// <summary>What the open code block started with, or null outside one.</summary>
+        private string? fence;
         private int part;
 
         public List<Found> Read(IReadOnlyList<string> parts)
@@ -159,14 +160,14 @@ public static partial class StatementSplitter
                 EndAll();
                 found.Add(new Found(part, "", trimmed[FactMark.Length..].Trim(), true));
             }
-            else if (CodeFence().IsMatch(line))
+            else if (fence is null ? CodeFence().IsMatch(line) : trimmed.Length >= fence.Length && trimmed.All(c => c == fence[0]))
             {
                 EndParagraph();
                 EndItem();
-                inCode = !inCode;
+                fence = fence is null ? CodeFence().Match(line).Groups["mark"].Value : null;
             }
             // In a code block a "#" starts a comment and not a heading.
-            else if (inCode) Continue(trimmed);
+            else if (fence is not null) Continue(trimmed);
             else if (Heading().Match(line) is { Success: true } title)
             {
                 EndAll();

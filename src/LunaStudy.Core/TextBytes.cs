@@ -57,7 +57,8 @@ internal static partial class TextBytes
         {
             return CodePagesEncodingProvider.Instance.GetEncoding(name) ?? Encoding.GetEncoding(name);
         }
-        catch (ArgumentException)
+        // Not known, or not allowed, as UTF-7 is.
+        catch (Exception e) when (e is ArgumentException or NotSupportedException)
         {
             return null;
         }

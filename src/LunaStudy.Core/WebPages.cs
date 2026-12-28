@@ -40,7 +40,7 @@ public sealed partial class WebPages : IDisposable
     [GeneratedRegex(@"^[a-z][a-z0-9+.\-]*:(?!\d)", RegexOptions.IgnoreCase)]
     private static partial Regex Scheme();
 
-    [GeneratedRegex(@"(^|[/.\-_])(log[-_]?in|logga-?in|sign[-_]?in|logon|auth|oauth2?|sso)($|[/.\-_])", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(^|[/.:])((wp-|user)?log[-_]?in|logga-?in|sign[-_]?in|logon|auth|oauth2?|sso)($|[/.])", RegexOptions.IgnoreCase)]
     private static partial Regex LoginPage();
 
     /// <summary>A result for each address, in the order given. A problem with one never stops the others.</summary>
@@ -138,13 +138,14 @@ public sealed partial class WebPages : IDisposable
         var plain = type is "text/plain" or "text/markdown" or "text/x-markdown";
         var pdf = type is "application/pdf" or "application/x-pdf";
         // Some sites do not say what a file is, and then its name has to do.
-        if (type is null or "application/octet-stream")
+        var unknown = type is null or "application/octet-stream";
+        if (unknown)
         {
             html = ending is ".html" or ".htm";
             plain = ending is ".md" or ".markdown" or ".txt";
             pdf = ending is ".pdf";
         }
-        if (!html && !plain && !pdf && type is not null) return Failed("This type of page cannot be read.");
+        if (!html && !plain && !pdf && !unknown) return Failed("This type of page cannot be read.");
         var tooLarge = pdf ? PdfTooLarge : TooLarge;
         if (content.Headers.ContentLength > MaxSize) return Failed(tooLarge);
 

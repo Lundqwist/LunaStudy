@@ -15,6 +15,8 @@ public static partial class HtmlText
     private const int MaxDepth = 200;
     /// <summary>No real table has a cell that covers more than this many rows or columns.</summary>
     private const int MaxSpan = 100;
+    /// <summary>Cells that cover several rows or columns do so only this far out in a row.</summary>
+    private const int MaxCovered = 1000;
     /// <summary>Stands for a line break until the text around it has been tidied.</summary>
     private const char Break = '\u0001';
 
@@ -69,6 +71,15 @@ public static partial class HtmlText
         return articles.Count == 1 && page.Text(articles[0]).Length * 2 >= page.Text(body).Length ? articles[0] : body;
     }
 
+    /// <summary>Text that would be taken for a heading, such as "# of planets".</summary>
+    [GeneratedRegex(@"^#{1,6}(?=\s|$)")]
+    private static partial Regex LikeHeading();
+
+    [GeneratedRegex(@"^\s*~+", RegexOptions.Multiline)]
+    private static partial Regex Tildes();
+
+    private static string Unescape(string text) => text.StartsWith("\\#", StringComparison.Ordinal) ? text[1..] : text;
+
     private static string Line(string text) => Spaces().Replace(Invisible().Replace(text, ""), " ").Trim();
 
     private sealed class Page
@@ -120,7 +131,7 @@ public static partial class HtmlText
         }
 
         /// <summary>The text of an element on one line.</summary>
-        public string Inline(IElement element) => Line(Text(element));
+        public string Inline(IElement element) => Unescape(Line(Text(element)));
 
         private void Children(INode node, Writer to, int depth)
         {
@@ -190,7 +201,7 @@ public static partial class HtmlText
             switch (name)
             {
                 case "h1" or "h2" or "h3" or "h4" or "h5" or "h6":
-                    var heading = Line(string.Join(" ", BlocksOf(element, depth))).TrimEnd('¶', ' ');
+                    var heading = Unescape(Line(string.Join(" ", BlocksOf(element, depth)))).TrimEnd('¶', ' ');
                     if (heading.Length > 0) to.Add($"{new string('#', name[1] - '0')} {heading}");
                     break;
                 case "ul" or "ol" or "menu" or "dir":
@@ -300,25 +311,27 @@ public static partial class HtmlText
 
             void Visit(IElement parent, int level)
             {
-                foreach (var child in parent.Children)
+                // Also text that is in no element of its own.
+                foreach (var node in parent.ChildNodes)
                 {
-                    if (LeftOut(child)) continue;
-                    if (child.LocalName == "dt")
+                    var child = node as IElement;
+                    if (child is not null && LeftOut(child)) continue;
+                    if (child?.LocalName == "dt")
                     {
                         if (said.Count > 0) End();
                         var term = Line(string.Join(" ", BlocksOf(child, level)));
                         if (term.Length > 0) terms.Add(term);
                     }
-                    else if (child.LocalName == "dd")
+                    else if (child?.LocalName == "dd")
                     {
                         var blocks = BlocksOf(child, level);
                         if (blocks.Count > 0) said.Add(blocks);
                     }
-                    else if (child.LocalName == "div" && level < MaxDepth) Visit(child, level + 1);
+                    else if (child?.LocalName == "div" && level < MaxDepth) Visit(child, level + 1);
                     else
                     {
                         var writer = new Writer();
-                        Add(child, writer, level);
+                        Add(node, writer, level);
                         var blocks = writer.Done();
                         if (blocks.Count > 0) said.Add(blocks);
                     }
@@ -370,10 +383,12 @@ public static partial class HtmlText
                     FromAbove();
                     var text = CellText(cell, depth);
                     var height = Span(cell, "rowspan");
-                    for (var column = Span(cell, "colspan"); column > 0 && row.Count < 1000; column--)
+                    var width = Span(cell, "colspan");
+                    // Every cell is kept, but a strange page cannot make a row endless with cells that cover many.
+                    for (var column = 0; column == 0 || column < width && row.Count < MaxCovered; column++)
                     {
                         // Said again in each row it covers, so that every row can be read on its own.
-                        if (height > 1) above[row.Count] = (height - 1, text);
+                        if (height > 1 && row.Count < MaxCovered) above[row.Count] = (height - 1, text);
                         row.Add(text);
                         text = "";
                     }
@@ -394,7 +409,7 @@ public static partial class HtmlText
         {
             var lines = BlocksOf(cell, depth + 1).SelectMany(b => b.Split('\n'))
                 .Select(l => l.Trim()).Where(l => l.Length > 0)
-                .Select(l => l.StartsWith("- ") ? l[2..] : l);
+                .Select(l => Unescape(l.StartsWith("- ") ? l[2..] : l));
             var text = new StringBuilder();
             foreach (var line in lines)
             {
@@ -425,7 +440,8 @@ public static partial class HtmlText
             }
             var written = code.ToString().ReplaceLineEndings("\n").Trim('\n').TrimEnd();
             if (written.Length == 0) return;
-            var fence = written.Contains("```") ? "~~~" : "```";
+            var fence = !written.Contains("```") ? "```"
+                : new string('~', Tildes().Matches(written).Select(m => m.Value.Trim().Length + 1).Append(3).Max());
             to.Add($"{fence}\n{written}\n{fence}");
         }
 
@@ -460,7 +476,8 @@ public static partial class HtmlText
         public void Flush()
         {
             if (Inline.Length == 0) return;
-            var lines = Inline.ToString().Split(Break).Select(Line).Where(l => l.Length > 0);
+            var lines = Inline.ToString().Split(Break).Select(Line).Where(l => l.Length > 0)
+                .Select(l => LikeHeading().Replace(l, @"\$0"));
             var text = string.Join("\n", lines);
             Inline.Clear();
             if (text.Length > 0) blocks.Add(text);
