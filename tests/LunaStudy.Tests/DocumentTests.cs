@@ -644,4 +644,127 @@ public class DocumentTests
 
         Assert.Equal("It is too large to read.", result.Problem);
     }
+
+    // ---------- PDF: table headers with a wrapped cell ----------
+
+    private static List<Put> Cells(double y, params string[] cells) =>
+        [.. cells.Select((text, i) => new Put(text, 50 + 150 * i, y)).Where(p => p.Text.Length > 0)];
+
+    /// <summary>The text of a page, after checking that every word of it is there as many times as on the page. The
+    /// page gets <see cref="Filler"/> above what is given, which is not returned.</summary>
+    private static string EveryWordOnce(List<Put> page)
+    {
+        page = [.. Lines(Filler), .. page];
+        var text = Text(PdfText.Read("t.pdf", Pdf(page)));
+        static IEnumerable<string> Words(string s) =>
+            s.Split([' ', '\n'], StringSplitOptions.RemoveEmptyEntries).Where(w => w.Trim('|', '-', '•').Length > 0).Order(StringComparer.Ordinal);
+        Assert.Equal(Words(string.Join(' ', page.Select(p => p.Text))), Words(text));
+        return text[(text.IndexOf(Filler[^1], StringComparison.Ordinal) + Filler[^1].Length)..].Trim();
+    }
+
+    private static List<Put> Body(double top) =>
+    [
+        .. Cells(top, "Heart", "Pumps", "300"), .. Cells(top - 18, "Liver", "Cleans", "1500"),
+        .. Cells(top - 36, "Lung", "Breathes", "600"),
+    ];
+
+    [Fact]
+    public void Pdf_header_with_a_cell_wrapped_below_is_one_row()
+    {
+        var text = EveryWordOnce([.. Cells(500, "Organ", "Main job", "Weight in"), .. Cells(488, "", "", "grams"), .. Body(464)]);
+
+        Assert.Contains("| Organ | Main job | Weight in grams |\n| Heart | Pumps | 300 |\n", text);
+    }
+
+    [Fact]
+    public void Pdf_header_with_several_cells_wrapped_to_three_lines_is_one_row()
+    {
+        var text = EveryWordOnce(
+        [
+            .. Cells(500, "Organ", "The job", "Weight in"), .. Cells(488, "", "it does", "grams for"),
+            .. Cells(476, "", "", "adults"), .. Body(452),
+        ]);
+
+        Assert.Contains("| Organ | The job it does | Weight in grams for adults |\n| Heart | Pumps | 300 |", text);
+    }
+
+    [Fact]
+    public void Pdf_header_with_the_one_line_cells_halfway_is_one_row()
+    {
+        var text = EveryWordOnce(
+        [
+            .. Cells(500, "", "", "Weight in"), .. Cells(494, "Organ", "Main job", ""), .. Cells(488, "", "", "grams"),
+            .. Body(464),
+        ]);
+
+        Assert.Contains("| Organ | Main job | Weight in grams |\n| Heart | Pumps | 300 |\n", text);
+    }
+
+    [Fact]
+    public void Pdf_header_wrapped_under_a_line_of_text_leaves_that_line_alone()
+    {
+        var text = EveryWordOnce(
+        [
+            .. Lines(["The organs and what they weigh."], top: 530),
+            .. Cells(500, "Organ", "Main job", "Weight in"), .. Cells(488, "", "", "grams"), .. Body(464),
+        ]);
+
+        Assert.Contains("The organs and what they weigh.\n\n| Organ | Main job | Weight in grams |", text);
+    }
+
+    [Fact]
+    public void Pdf_body_rows_with_wrapped_cells_are_not_joined_to_the_header()
+    {
+        var text = EveryWordOnce(
+        [
+            .. Cells(500, "Organ", "Job", "Weight"),
+            .. Cells(482, "Heart", "Pumps", "300"), .. Cells(470, "", "blood", ""),
+            .. Cells(446, "Liver", "Cleans", "1500"), .. Cells(434, "", "toxins", ""),
+            .. Cells(410, "Lung", "Breathes", "600"),
+        ]);
+
+        // As it was read before headers were joined.
+        Assert.Equal("| Organ | Job | Weight |\n| Heart | Pumps | 300 |\n\nblood\n\nLiver Cleans 1500 toxins\n\nLung Breathes 600", text);
+    }
+
+    [Fact]
+    public void Pdf_table_without_a_wrapped_header_is_unchanged()
+    {
+        var text = EveryWordOnce([.. Cells(500, "Organ", "Job", "Weight"), .. Body(482)]);
+
+        Assert.Equal("| Organ | Job | Weight |\n| Heart | Pumps | 300 |\n| Liver | Cleans | 1500 |\n| Lung | Breathes | 600 |", text);
+    }
+
+    [Fact]
+    public void Pdf_table_with_an_empty_cell_in_its_first_row_is_unchanged()
+    {
+        var text = EveryWordOnce(
+            [.. Cells(500, "Organ", "Job", "Weight"), .. Cells(488, "Skin", "", "4000"), .. Cells(476, "Heart", "Pumps", "300")]);
+
+        Assert.Contains("| Organ | Job | Weight |\n", text);
+        Assert.Contains("| Heart | Pumps | 300 |", text);
+    }
+
+    [Fact]
+    public void Pdf_two_column_table_is_not_joined()
+    {
+        var text = EveryWordOnce(
+        [
+            .. Cells(500, "Organ", "Weight in"), .. Cells(488, "", "grams"),
+            .. Cells(464, "Heart", "300"), .. Cells(450, "Liver", "1500"),
+        ]);
+
+        // As it was read before headers were joined.
+        Assert.Equal("Organ Weight in grams\n\n| Heart | 300 |\n| Liver | 1500 |", text);
+    }
+
+    [Fact]
+    public void Pdf_list_is_unchanged()
+    {
+        var text = EveryWordOnce([.. Lines(["- apples", "- pears", "- plums"], top: 560),
+            .. Lines(["After the list comes more text."], top: 480)]);
+
+        Assert.Contains("- apples\n\n- pears\n\n- plums", text);
+        Assert.DoesNotContain("|", text);
+    }
 }
