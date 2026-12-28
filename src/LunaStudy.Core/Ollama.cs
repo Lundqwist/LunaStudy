@@ -70,14 +70,16 @@ public sealed class OllamaClient(HttpClient http) : ILanguageModel
     {
         // Only listed models are picked from, so never one that runs somewhere else.
         var models = (await ListAsync(cancel)).Models;
-        await Parallel.ForEachAsync(models.Where(m => !sees.ContainsKey(m)),
+        // A copy, since a new check may clear the answers while the models are being asked.
+        var known = new ConcurrentDictionary<string, bool>(sees);
+        await Parallel.ForEachAsync(models.Where(m => !known.ContainsKey(m)).ToList(),
             new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = cancel },
             async (model, t) =>
             {
                 // No answer is not remembered, so that it is asked again later.
-                if (await AskSeesAsync(model, t) is { } answer) sees[model] = answer;
+                if (await AskSeesAsync(model, t) is { } answer) known[model] = sees[model] = answer;
             });
-        bool Sees(string model) => sees.GetValueOrDefault(model);
+        bool Sees(string model) => known.GetValueOrDefault(model);
         return models.Contains(Model) && Sees(Model) ? Model : models.FirstOrDefault(Sees);
     }
 
