@@ -88,7 +88,8 @@ public static partial class FileText
                 && ImageFilter.Take(bytes, description, name) is { } image)
             {
                 kept.TryAdd(image.File, image);
-                return $"{image.Line}\n{image.SourceLine}{end}";
+                var rest = ImageFilter.TooLong(description) is { } full ? $"\n\n{full}" : "";
+                return $"{image.Line}\n{image.SourceLine}{rest}{end}";
             }
             // An image inside the file would otherwise be counted as a very long text.
             if (!address.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return line.Value;

@@ -88,9 +88,10 @@ public static partial class HtmlText
         {
             var found = new List<HtmlImage>();
             var seen = new HashSet<IElement>();
+            var rules = SvgCleaner.RulesOf(document);
             Read(element =>
             {
-                if (seen.Add(element) && HtmlImage.Of(element) is { } image) found.Add(image);
+                if (seen.Add(element) && HtmlImage.Of(element, rules) is { } image) found.Add(image);
                 return null;
             });
             return found;
@@ -232,11 +233,15 @@ public static partial class HtmlText
             pending.Clear();
         }
 
-        private void Place(SourceImage image, Writer to)
+        private void Place(IElement element, SourceImage image, Writer to)
         {
+            var after = image.SourceLine;
+            if (element.LocalName == "svg" && string.Join("; ", HtmlImage.WordsIn(element)) is { Length: > 0 } words)
+                after += "\n" + SourceImage.WordsMark + words;
             var lines = image.Line;
-            if (captioned is null) lines += "\n" + image.SourceLine;
-            else captioned.Add(image.SourceLine);
+            if (captioned is null) lines += "\n" + after;
+            else captioned.Add(after);
+            if (ImageFilter.TooLong(HtmlImage.DescriptionOf(element)) is { } full) lines += "\n\n" + full;
             // It does not cut a sentence in two.
             if (held == 0 && to.Inline.ToString().All(c => c == Break || char.IsWhiteSpace(c))) to.Add(lines);
             else pending.Add(lines);
@@ -275,7 +280,7 @@ public static partial class HtmlText
                     to.Inline.Append(Break);
                     return;
                 case "img" or "svg" when Images?.Invoke(element) is { } image:
-                    Place(image, to);
+                    Place(element, image, to);
                     return;
                 case "img":
                     if (element.GetAttribute("alt") is { } alt && !string.IsNullOrWhiteSpace(alt))

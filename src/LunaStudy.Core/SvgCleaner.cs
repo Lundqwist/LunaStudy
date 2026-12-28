@@ -18,6 +18,8 @@ internal static partial class SvgCleaner
     /// <summary>More copies than any real drawing makes with "use".</summary>
     private const int MaxUses = 2000;
     private const int MaxCharacters = 20_000_000;
+    /// <summary>More style sheet than any real page has is not read.</summary>
+    private const int MaxStyleSheet = 1_000_000;
 
     private static readonly HashSet<string> Drawn =
         ["path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "use"];
@@ -105,8 +107,22 @@ internal static partial class SvgCleaner
         }
     }
 
+    /// <summary>The style rules of the page's own "style" elements that are read. No other sheet is fetched.
+    /// </summary>
+    public static Dictionary<string, Dictionary<string, string>> RulesOf(IDocument page)
+    {
+        var css = new StringBuilder();
+        foreach (var style in page.QuerySelectorAll("style"))
+            if (style.GetAttribute("media")?.Trim().ToLowerInvariant() is null or "" or "all" or "screen"
+                && css.Length + style.TextContent.Length <= MaxStyleSheet)
+                css.Append(style.TextContent).Append('\n');
+        return Rules(css.ToString());
+    }
+
     /// <summary>An SVG drawn in an HTML page, as a file of its own to be cleaned.</summary>
-    public static byte[] FromPage(IElement svg)
+    /// <param name="rules">The page's style rules, which are written out as attributes. The drawing's own styles
+    /// still go before them.</param>
+    public static byte[] FromPage(IElement svg, Dictionary<string, Dictionary<string, string>> rules)
     {
         var file = new MemoryStream();
         using (var writer = XmlWriter.Create(file, Writing()))
@@ -120,11 +136,17 @@ internal static partial class SvgCleaner
                 else if (node is IElement element && IsName(element.LocalName))
                 {
                     writer.WriteStartElement(element.LocalName, Namespace);
-                    var written = new HashSet<string>(StringComparer.Ordinal);
+                    var said = new Dictionary<string, string>(StringComparer.Ordinal);
                     foreach (var attribute in element.Attributes)
-                        if (IsName(attribute.LocalName) && attribute.LocalName != "xmlns" && written.Add(attribute.LocalName))
-                            writer.WriteAttributeString(attribute.LocalName,
-                                string.Concat(attribute.Value.Where(XmlConvert.IsXmlChar)));
+                        if (IsName(attribute.LocalName) && attribute.LocalName != "xmlns")
+                            said.TryAdd(attribute.LocalName, attribute.Value);
+                    var styled = new Dictionary<string, string>(StringComparer.Ordinal);
+                    Apply(rules, element.LocalName, element.GetAttribute("class"), styled);
+                    foreach (var (name, value) in styled)
+                        // A drawing that the page hides until later is still to be seen.
+                        if (element != svg || name is not ("display" or "visibility")) said[name] = value;
+                    foreach (var (name, value) in said)
+                        writer.WriteAttributeString(name, string.Concat(value.Where(XmlConvert.IsXmlChar)));
                     stack.Push(null);
                     foreach (var child in element.ChildNodes.Reverse()) stack.Push(child);
                 }
@@ -142,7 +164,6 @@ internal static partial class SvgCleaner
     /// out, or copies of copies could be without end.</summary>
     private static (Dictionary<string, Dictionary<string, string>> Styles, HashSet<string> Copying)? Survey(byte[] data)
     {
-        var styles = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
         var copying = new HashSet<string>(StringComparer.Ordinal);
         var ids = new string?[MaxDepth + 1];
         var css = new StringBuilder();
@@ -169,7 +190,14 @@ internal static partial class SvgCleaner
         } while (reader.Read());
         if (!draws) return null;
 
-        foreach (var rule in Comment().Replace(css.ToString(), " ").Split('}'))
+        return (Rules(css.ToString()), copying);
+    }
+
+    /// <summary>The rules with a selector that is read, by selector.</summary>
+    private static Dictionary<string, Dictionary<string, string>> Rules(string css)
+    {
+        var styles = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+        foreach (var rule in WithoutAtRules(Comment().Replace(css, " ")).Split('}'))
         {
             if (rule.Split('{') is not [var selectors, var body]) continue;
             var said = Declarations(body).ToList();
@@ -180,7 +208,39 @@ internal static partial class SvgCleaner
                 foreach (var (name, value) in said) to[name] = value;
             }
         }
-        return (styles, copying);
+        return styles;
+    }
+
+    /// <summary>Without "@media" and the like: their rules hold only at times, such as on a dark screen.</summary>
+    private static string WithoutAtRules(string css)
+    {
+        if (!css.Contains('@')) return css;
+        var kept = new StringBuilder();
+        for (var i = 0; i < css.Length; i++)
+        {
+            if (css[i] != '@')
+            {
+                kept.Append(css[i]);
+                continue;
+            }
+            // To the ";" that ends it, or past the braces it opens.
+            var depth = 0;
+            for (; i < css.Length; i++)
+                if (css[i] == '{') depth++;
+                else if (css[i] == '}' && --depth <= 0 || css[i] == ';' && depth == 0) break;
+        }
+        return kept.ToString();
+    }
+
+    private static void Apply(
+        Dictionary<string, Dictionary<string, string>> styles, string element, string? classes,
+        Dictionary<string, string> to)
+    {
+        if (styles.Count == 0) return;
+        var names = classes?.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries) ?? [];
+        foreach (var selector in names.Select(n => "." + n).Prepend(element).Concat(names.Select(n => $"{element}.{n}")))
+            if (styles.TryGetValue(selector, out var said))
+                foreach (var (name, value) in said) to[name] = value;
     }
 
     private static byte[]? Copy(
@@ -243,13 +303,7 @@ internal static partial class SvgCleaner
         }
         reader.MoveToElement();
 
-        if (styles.Count > 0)
-        {
-            var names = classes?.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries) ?? [];
-            foreach (var selector in names.Select(n => "." + n).Prepend(element).Concat(names.Select(n => $"{element}.{n}")))
-                if (styles.TryGetValue(selector, out var said))
-                    foreach (var (name, value) in said) result[name] = value;
-        }
+        Apply(styles, element, classes, result);
         if (style is not null)
             foreach (var (name, value) in Declarations(style)) result[name] = value;
         return result;

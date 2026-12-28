@@ -7,6 +7,9 @@ namespace LunaStudy.Core;
 public sealed record SourceImage(string File, byte[] Bytes, string Description, string Origin)
 {
     private const string SourceMark = "Image source: ";
+    /// <summary>Starts the line with the words that are in a drawing. It goes after <see cref="SourceLine"/>.
+    /// </summary>
+    internal const string WordsMark = "Text in the image: ";
 
     /// <summary>The line that shows it in a text.</summary>
     public string Line => $"![{Description}]({File})";
@@ -14,7 +17,8 @@ public sealed record SourceImage(string File, byte[] Bytes, string Description, 
     public string SourceLine => SourceMark + Origin;
 
     /// <summary>The text without the lines of these images, as if it never had them.</summary>
-    internal static string Without(string text, IReadOnlyCollection<SourceImage> images)
+    /// <param name="keepWords">Keeps what they say, for images that are left out though nobody asked for it.</param>
+    internal static string Without(string text, IReadOnlyCollection<SourceImage> images, bool keepWords = false)
     {
         if (images.Count == 0) return text;
         var byFile = images.ToDictionary(i => i.File, StringComparer.Ordinal);
@@ -22,18 +26,27 @@ public sealed record SourceImage(string File, byte[] Bytes, string Description, 
         // The source lines still to come for images that have been taken out.
         var waiting = new Dictionary<string, int>(StringComparer.Ordinal);
         var removed = false;
+        var afterSource = false;
         foreach (var line in text.Split('\n'))
         {
             var trimmed = line.Trim();
-            if (FileOf(trimmed) is { } file && byFile.TryGetValue(file, out var image))
+            var words = afterSource && trimmed.StartsWith(WordsMark, StringComparison.Ordinal);
+            afterSource = false;
+            if (words)
+            {
+                if (keepWords) kept.Add(line);
+            }
+            else if (FileOf(trimmed) is { } file && byFile.TryGetValue(file, out var image))
             {
                 waiting[image.SourceLine] = waiting.GetValueOrDefault(image.SourceLine) + 1;
-                removed = true;
+                removed = !keepWords;
+                if (keepWords) kept.Add($"[Image: {DescriptionOf(trimmed)}]");
             }
             else if (waiting.GetValueOrDefault(trimmed) > 0)
             {
                 waiting[trimmed]--;
                 removed = true;
+                afterSource = true;
             }
             // Not two blank lines where the image stood between two.
             else if (!(removed && trimmed.Length == 0 && (kept.Count == 0 || kept[^1].Trim().Length == 0)))
@@ -45,6 +58,8 @@ public sealed record SourceImage(string File, byte[] Bytes, string Description, 
         if (removed && kept.Count > 0 && kept[^1].Trim().Length == 0) kept.RemoveAt(kept.Count - 1);
         return string.Join('\n', kept);
     }
+
+    private static string DescriptionOf(string line) => line[2..line.LastIndexOf("](", StringComparison.Ordinal)];
 
     /// <summary>The path of a line that is an image with a path, or null.</summary>
     internal static string? FileOf(string line)

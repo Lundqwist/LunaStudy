@@ -11,7 +11,7 @@ internal sealed record HtmlImage(
     IElement Element, IReadOnlyList<string> Addresses, byte[]? Drawing, string Description, bool Captioned)
 {
     /// <summary>The image of an "img" or "svg" element, or null if the markup says that it is decoration.</summary>
-    public static HtmlImage? Of(IElement element)
+    public static HtmlImage? Of(IElement element, Dictionary<string, Dictionary<string, string>> rules)
     {
         var drawn = element.LocalName == "svg";
         var picture = element.ParentElement is { LocalName: "picture" } parent ? parent : null;
@@ -22,15 +22,53 @@ internal sealed record HtmlImage(
             .Concat(addresses.Select(FileName));
         if (ImageFilter.IsDecoration(names, element.GetAttribute("role"))) return null;
 
-        var description = drawn
-            ? element.Children.FirstOrDefault(c => c.LocalName == "title")?.TextContent ?? element.GetAttribute("aria-label")
-            : element.GetAttribute("alt") is { } alt && !string.IsNullOrWhiteSpace(alt) ? alt : element.GetAttribute("title");
-        description = description?.Trim() ?? "";
+        var description = DescriptionOf(element);
         var captioned = !string.IsNullOrWhiteSpace(element.Closest("figure")?.QuerySelector("figcaption")?.TextContent);
-        var drawing = drawn ? SvgCleaner.FromPage(element) : null;
+        var drawing = drawn ? SvgCleaner.FromPage(element, rules) : null;
         // A page can draw hundreds of small signs, which must not take the places of its images.
         return drawing is not null && ImageFilter.Take(drawing, description, "", captioned) is null ? null
             : new HtmlImage(element, addresses, drawing, description, captioned);
+    }
+
+    /// <summary>What the page says an image shows, or empty.</summary>
+    public static string DescriptionOf(IElement element) =>
+        (element.LocalName == "svg"
+            ? element.Children.FirstOrDefault(c => c.LocalName == "title")?.TextContent ?? element.GetAttribute("aria-label")
+            : element.GetAttribute("alt") is { } alt && !string.IsNullOrWhiteSpace(alt) ? alt : element.GetAttribute("title"))
+        ?.Trim() ?? "";
+
+    /// <summary>The words in a drawing: its labels, title and description, and the text of what is put into it
+    /// from HTML, which the cleaned drawing loses.</summary>
+    public static IEnumerable<string> WordsIn(IElement svg)
+    {
+        var stack = new Stack<IElement>([svg]);
+        while (stack.TryPop(out var element))
+        {
+            if (element.LocalName is "text" or "title" or "desc" or "foreignObject")
+            {
+                if (TextOf(element) is { Length: > 0 } words) yield return words;
+            }
+            else if (element.LocalName is not ("style" or "script"))
+                foreach (var child in element.Children.Reverse()) stack.Push(child);
+        }
+    }
+
+    private static string TextOf(IElement label)
+    {
+        var text = new System.Text.StringBuilder();
+        var stack = new Stack<INode>([label]);
+        while (stack.TryPop(out var node))
+        {
+            if (node is IText part) text.Append(part.Data);
+            else if (node is IElement element && element.LocalName is not ("style" or "script"))
+            {
+                // A new line or a new box, unlike a part of a word such as the 2 in H2O.
+                if (label.LocalName == "foreignObject" || element.HasAttribute("x") || element.HasAttribute("dy"))
+                    text.Append(' ');
+                foreach (var child in element.ChildNodes.Reverse()) stack.Push(child);
+            }
+        }
+        return ResearchBuilder.OneLine(text.ToString());
     }
 
     /// <summary>The name of the file an address ends in, or null if it has none.</summary>
