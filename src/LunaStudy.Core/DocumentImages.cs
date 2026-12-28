@@ -3,7 +3,7 @@ namespace LunaStudy.Core;
 /// <summary>The images kept of one PDF or Word file, each content once, within the limits for one file.</summary>
 internal sealed class DocumentImages
 {
-    private const int MaxImages = 300;
+    public const int MaxImages = 300;
 
     /// <summary>What to say about a graph or picture that cannot be taken along.</summary>
     public const string Suggestion =

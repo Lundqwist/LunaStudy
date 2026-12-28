@@ -17,8 +17,12 @@ internal static partial class DocumentRead
 
     /// <param name="read">Does the reading. It should stop when its token is cancelled.</param>
     /// <param name="damaged">The problem to show if the reading fails.</param>
-    public static SourceResult Run(string origin, string damaged, Func<CancellationToken, SourceResult> read)
+    /// <param name="cancel">Stops the waiting, and the reading as soon as it looks.</param>
+    /// <exception cref="OperationCanceledException">It was cancelled.</exception>
+    public static SourceResult Run(string origin, string damaged, Func<CancellationToken, SourceResult> read,
+        CancellationToken cancel = default)
     {
+        cancel.ThrowIfCancellationRequested();
         SourceResult? result = null;
         using var finished = new ManualResetEventSlim();
         var stop = new CancellationTokenSource();
@@ -42,7 +46,15 @@ internal static partial class DocumentRead
         }, StackBytes)
         { IsBackground = true };
         thread.Start();
-        if (finished.Wait(Patience)) return result!;
+        try
+        {
+            if (finished.Wait(Patience, cancel)) return result!;
+        }
+        catch (OperationCanceledException)
+        {
+            stop.Cancel();
+            throw;
+        }
         // A library that is stuck cannot be stopped, only left behind.
         stop.Cancel();
         return new SourceResult(origin, null, "It takes too long to read.");

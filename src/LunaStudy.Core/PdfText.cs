@@ -60,7 +60,7 @@ public static partial class PdfText
 
     /// <param name="name">The file name.</param>
     /// <param name="drawer">Draws the figures, where that can be done.</param>
-    /// <param name="cancel">Stops the drawing of figures, which has a time limit of its own.</param>
+    /// <param name="cancel">Stops the reading and the drawing of figures, which have time limits of their own.</param>
     /// <exception cref="OperationCanceledException">It was cancelled.</exception>
     public static SourceResult Read(string name, byte[] data, IPdfDrawer? drawer = null, CancellationToken cancel = default)
     {
@@ -72,7 +72,7 @@ public static partial class PdfText
             var (problem, then) = Extract(name, data, drawer, cancel, stop);
             rest = then;
             return problem ?? unfinished;
-        });
+        }, cancel);
         cancel.ThrowIfCancellationRequested();
         if (!ReferenceEquals(result, unfinished)) return result;
         try
@@ -99,10 +99,14 @@ public static partial class PdfText
             return (new SourceResult(name, null, "It is protected by a password."), null);
         }
 
+        IPdfPages? pages = null;
+        // They are drawn after this, unless the file is given up.
+        var toDraw = false;
         using (document)
+        try
         {
             var blocks = new List<Block>();
-            var pages = Open(drawer, data, stop);
+            pages = Open(drawer, data, stop);
             // For the figures, what is drawn is wanted as it is seen: a shape can be far larger than the part that shows.
             using var clipped = pages is null ? null : PdfDocument.Open(data, new ParsingOptions { ClipPaths = true });
             var images = new Pictured(name, pages is not null);
@@ -119,7 +123,7 @@ public static partial class PdfText
                     var words = Page(page, blocks);
                     var found = words.Level.Sum(w => w.Text.Length) + words.Letters;
                     length += found;
-                    images.Page(page, Clipped(clipped, number), blocks, before, words, found > 0, stop);
+                    images.Page(page, () => Clipped(clipped, number), blocks, before, words, found > 0, stop);
                     if (found > 0) continue;
                     empty++;
                     pictures |= page.GetImages().Any();
@@ -131,17 +135,14 @@ public static partial class PdfText
                 }
             }
             if (broken > 0 && broken == read)
-            {
-                pages?.Dispose();
                 return (new SourceResult(name, null, Damaged), null);
-            }
 
             var notes = new List<string>();
             if (empty > 0) notes.Add($"{empty} of {document.NumberOfPages} pages had no text, only pictures or nothing.");
             if (broken > 0) notes.Add($"{broken} of {document.NumberOfPages} pages are damaged and were left out.");
             if (read < document.NumberOfPages) notes.Add($"It is very long: only the first {read} pages were read.");
 
-            var count = document.NumberOfPages;
+            toDraw = true;
             return (null, () =>
             {
                 if (pages is not null) images.Draw(pages, drawer!.Time, read, cancel);
@@ -151,6 +152,10 @@ public static partial class PdfText
                     notes.Count > 0 ? string.Join(" ", notes) : null,
                     pictures && length == 0 ? Pictures : "It has almost no text.", images.Images);
             });
+        }
+        finally
+        {
+            if (!toDraw) pages?.Dispose();
         }
     }
 
