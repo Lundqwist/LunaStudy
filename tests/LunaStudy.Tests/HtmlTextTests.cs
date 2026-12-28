@@ -292,4 +292,62 @@ public class HtmlTextTests
         Assert.Contains("deep down", text);
         Assert.InRange(text.Length, 1, 5000);
     }
+
+    [Theory]
+    [InlineData("<div class='navbar'><ul><li class='nv-view'><a href='x'>secret</a></li></ul></div>")]
+    [InlineData("<div class='plainlinks navbar mini'><span class='nv-talk'>secret</span></div>")]
+    [InlineData("<div class='navbar'><abbr class='nv-edit'>secret</abbr></div>")]
+    [InlineData("<div popover id='share-tooltip'>secret</div>")]
+    [InlineData("<div popover='auto' id='btn_Share_label'>secret</div>")]
+    [InlineData("<div class='loading'>Loading...</div>")]
+    [InlineData("<div class='page-Loading-box'> Laddar … </div>")]
+    [InlineData("<span class='spinner'>Läser in</span>")]
+    [InlineData("<a href='#top'>Back to top</a>")]
+    [InlineData("<a href='#'>↑ Back to the top ↑</a>")]
+    [InlineData("<a href='#content'>Return to top</a>")]
+    [InlineData("<a href='#a'>To the top</a>")]
+    [InlineData("<a href='#a'>Till toppen</a>")]
+    [InlineData("<a href='#a'>Tillbaka till toppen</a>")]
+    [InlineData("<a href='#a'>Tillbaka upp</a>")]
+    public void WhatTheMarkupMarksAsClutterIsLeftOut(string part) =>
+        Assert.Equal("kept", Read($"<p>kept</p>{part}"));
+
+    [Theory]
+    [InlineData("<div class='navbar'><a href='x'>wanted</a></div>")]
+    [InlineData("<div class='navbar-text'><span class='nv-view'>wanted</span></div>")]
+    [InlineData("<div popover id='term-help'>wanted</div>")]
+    [InlineData("<div popover id='shareholder-help'>wanted</div>")]
+    [InlineData("<div popover>wanted</div>")]
+    [InlineData("<div id='share-tooltip'>wanted</div>")]
+    [InlineData("<article class='loading-docks'><p>wanted: loading docks take lorries.</p></article>")]
+    [InlineData("<div class='loading'>Loading wanted cargo takes an hour.</div>")]
+    [InlineData("<div class='spinner'>wanted</div>")]
+    [InlineData("<div class='step'>Loading wanted</div>")]
+    [InlineData("<a href='#top'>wanted</a>")]
+    [InlineData("<a href='#top'>Back to top management, wanted</a>")]
+    [InlineData("<a href='https://example.com/page#top'>Back to top (wanted)</a>")]
+    [InlineData("<p>Climb back to the top of the wanted hill.</p>")]
+    public void WhatOnlyLooksLikeClutterStays(string part) => Assert.Contains("wanted", Read(part));
+
+    [Fact]
+    public void APopoverThatExplainsTheWordShareStays() =>
+        Assert.Contains("A share is a part of a company.",
+            Read("<p>Buy a <button popovertarget='share-definition'>share</button>.</p>"
+                + "<div popover id='share-definition'>A share is a part of a company.</div>"));
+
+    [Theory]
+    [InlineData("<span>T<br>o<br>t<br>a<br>l</span>", "Total")]
+    [InlineData("<span>\n  Å<br/>\n  r<br/>\n  e<br/>\n  t<br/>\n</span>", "Året")]
+    [InlineData("<table><tr><th><span>S<br>u<br>m</span></th><th>Kind</th></tr><tr><td>1</td><td>2</td></tr></table>", "| Sum | Kind |")]
+    public void AWordWrittenDownwardsIsJoined(string html, string word) => Assert.Contains(word, Read(html));
+
+    [Theory]
+    [InlineData("<span>A<br>B<br>C</span>", "A\nB\nC")]
+    [InlineData("<span>a<br>b<br>c</span>", "a\nb\nc")]
+    [InlineData("<span>O<br>n</span>", "O\nn")]
+    [InlineData("<span>One<br>two<br>three</span>", "One\ntwo\nthree")]
+    [InlineData("<span>X<br>y<br>2</span>", "X\ny\n2")]
+    [InlineData("<span><b>T</b><br>o<br>p</span>", "T\no\np")]
+    [InlineData("<p>A<br>b<br>c</p>", "A\nb\nc")]
+    public void WhatIsNotAWordWrittenDownwardsStaysAsItIs(string html, string text) => Assert.Equal(text, Read(html));
 }
