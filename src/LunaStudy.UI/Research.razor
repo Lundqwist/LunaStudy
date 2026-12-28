@@ -1,0 +1,281 @@
+@using System.Globalization
+@using System.IO
+@implements IDisposable
+@inject ResearchDraft Draft
+@inject WebPages Pages
+@inject IDevice Device
+@inject BackButton BackButton
+
+@* New research: the sources are added and read here. The questions are then made as for any research. *@
+
+<h1>New research</h1>
+<p>Make questions from web pages and your own files.</p>
+
+@if (Waiting is not null || JobUnread)
+{
+    <div class="panel notice">
+        <p>@(Waiting is null
+            ? "The saved question job could not be read."
+            : $"The question job for \"{Waiting}\" is waiting.") Finish it or throw it away on the start screen
+            before you make new questions. What you add here is kept.</p>
+    </div>
+}
+
+<div class="panel">
+    <label class="field">Title
+        <input type="text" maxlength="100" disabled="@Locked" @bind="Draft.Title" @bind:event="oninput" />
+    </label>
+    @if (ResearchDraft.Replaced(Draft.Title, Packs) is { } replaced)
+    {
+        <p class="small">"@replaced.Title" is already in LunaStudy. It will be replaced when you save the new questions.
+            Type another title to keep both.</p>
+    }
+</div>
+
+<div class="panel">
+    <label class="field">Web addresses, one per line
+        <textarea rows="4" autocapitalize="off" spellcheck="false" disabled="@Locked"
+                  @bind="Draft.NewAddresses" @bind:event="oninput"></textarea>
+    </label>
+    <p class="muted small">Only the pages you list are fetched, and those sites see the visit, as with any browser. Your
+        files and notes stay on your device.</p>
+    <div class="row">
+        <button disabled="@Locked" @onclick="AddFilesAsync">Add files</button>
+    </div>
+    <p class="muted small">Text, Markdown, web page, PDF or Word (.docx) files.</p>
+</div>
+
+@if (note is not null)
+{
+    <div class="panel notice lines" role="status">@note</div>
+}
+
+@if (Draft.Sources.Count > 0)
+{
+    <h2 tabindex="-1" @ref="heading">Sources</h2>
+    <ul class="sources">
+        @foreach (var source in Draft.Sources)
+        {
+            <li class="@(source.Result is { Source: null } ? "failed" : "")" @key="source">
+                <div>
+                    <strong>@source.Origin</strong>
+                    @if (source.Result is not { } result)
+                    {
+                        <span class="muted">Not read yet</span>
+                    }
+                    else if (result.Source is { } text)
+                    {
+                        <span>@Characters(text.Text.Length)</span>
+                        @if (result.Note is not null)
+                        {
+                            <span class="muted">@result.Note</span>
+                        }
+                    }
+                    else
+                    {
+                        <span class="problem">Failed: @result.Problem</span>
+                    }
+                </div>
+                <button class="quiet" aria-label="@($"Remove {source.Origin}")" disabled="@Locked"
+                        @onclick="@(() => Draft.Remove(source))">Remove</button>
+            </li>
+        }
+    </ul>
+}
+
+@if (reading is not null)
+{
+    <div class="panel" role="status">
+        <p>@(now is { } at ? $"Reading {at.Number} of {at.Count}: {at.Origin}" : "Reading...")</p>
+        @if (now is { } done)
+        {
+            <div class="bar"><div style="width:@(100 * (done.Number - 1) / done.Count)%"></div></div>
+        }
+        <div class="row">
+            <button disabled="@reading.IsCancellationRequested" @onclick="Stop">Stop</button>
+        </div>
+    </div>
+}
+else
+{
+    var texts = Draft.Texts.Count;
+    var unread = Draft.Unread > 0 || !string.IsNullOrWhiteSpace(Draft.NewAddresses);
+
+    @if (Draft.Sources.Count > 0 && Draft.Unread == 0 && texts == 0)
+    {
+        <div class="panel bad" role="status">
+            <p>No source could be read, so there is nothing to make questions from. Add another source, or try again.</p>
+        </div>
+    }
+    else if (texts > 0)
+    {
+        var characters = Draft.Characters;
+        <div class="panel @(Draft.Failed > 0 ? "notice" : "")">
+            <p><strong>@Characters(characters) from @texts @(texts == 1 ? "source" : "sources").</strong></p>
+            @if (Draft.Failed > 0)
+            {
+                <p class="problem">@Draft.Failed @(Draft.Failed == 1 ? "source" : "sources") failed and will not be part
+                    of the research.</p>
+            }
+            @switch (ResearchDraft.LengthOf(characters))
+            {
+                case TextLength.Short:
+                    <p>This may not be enough text for @QuestionJob.Target questions. More text gives more.</p>
+                    break;
+                case TextLength.Long:
+                    <p>This is a long text. The first pass goes through all of it, which can take hours. You can stop
+                        and continue later.</p>
+                    break;
+            }
+        </div>
+    }
+
+    <div class="row">
+        @if (unread)
+        {
+            <button class="primary" disabled="@Locked" @onclick="@(() => ReadAsync(false))">Get the text</button>
+        }
+        @if (Draft.Failed > 0)
+        {
+            <button disabled="@Locked" @onclick="@(() => ReadAsync(true))">Try the failed ones again</button>
+        }
+        @if (texts > 0)
+        {
+            <button class="@(unread ? "" : "primary")" disabled="@(Locked || !CanMake)" @onclick="MakeAsync">
+                @(building ? "Starting..." : "Make questions")
+            </button>
+        }
+        <button class="quiet" disabled="@Locked" @onclick="OnBack">Back to start</button>
+    </div>
+    @if (texts > 0 && unread)
+    {
+        <p class="muted small">Get the text of what you have added before you make questions.</p>
+    }
+    else if (texts > 0 && string.IsNullOrWhiteSpace(Draft.Title))
+    {
+        <p class="muted small">Give the research a title before you make questions.</p>
+    }
+}
+
+@code {
+    [Parameter] public IReadOnlyList<Pack> Packs { get; set; } = [];
+    /// <summary>The title of the question job there already is, or null.</summary>
+    [Parameter] public string? Waiting { get; set; }
+    /// <summary>Whether there may be a job that could not be read.</summary>
+    [Parameter] public bool JobUnread { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    /// <summary>Starts making questions for the research.</summary>
+    [Parameter] public EventCallback<Pack> OnStart { get; set; }
+    [Parameter] public EventCallback OnBack { get; set; }
+
+    private CancellationTokenSource? reading;
+    private (int Number, int Count, string Origin)? now;
+    private bool picking;
+    private bool building;
+    private string? note;
+    private ElementReference heading;
+    private bool showSources;
+
+    private bool Locked => reading is not null || picking || building || Busy;
+    private bool CanMake =>
+        Waiting is null && !JobUnread && Draft.Complete && !string.IsNullOrWhiteSpace(Draft.Title);
+
+    protected override void OnInitialized() => BackButton.Add(StopOnBack);
+
+    public void Dispose()
+    {
+        BackButton.Remove(StopOnBack);
+        reading?.Cancel();
+    }
+
+    /// <summary>Back first stops the reading, and does nothing while the questions are being started.</summary>
+    private bool StopOnBack()
+    {
+        if (building || Busy) return true;
+        if (reading is null) return false;
+        Stop();
+        StateHasChanged();
+        return true;
+    }
+
+    private void Stop() => reading?.Cancel();
+
+    private async Task AddFilesAsync()
+    {
+        if (Locked) return;
+        picking = true;
+        note = null;
+        try
+        {
+            var files = await Device.PickSourcesAsync();
+            note = Already(Draft.AddFiles(files.Select(f => (f.Name, f.Data))));
+        }
+        catch (InvalidDataException e)
+        {
+            note = e.Message;
+        }
+        finally
+        {
+            picking = false;
+        }
+    }
+
+    private async Task ReadAsync(bool failedToo)
+    {
+        if (Locked) return;
+        note = Already(Draft.AddAddresses());
+        now = null;
+        using var source = reading = new CancellationTokenSource();
+        var progress = new Progress<(int, int, string)>(at => { now = at; StateHasChanged(); });
+        try
+        {
+            await Draft.ReadAsync(Pages, failedToo, progress, source.Token);
+            showSources = true;
+        }
+        catch (OperationCanceledException) when (source.IsCancellationRequested) { }
+        finally
+        {
+            // Before the source is disposed, so that the back button never cancels a disposed one.
+            reading = null;
+        }
+    }
+
+    private async Task MakeAsync()
+    {
+        if (Locked || !CanMake) return;
+        building = true;
+        note = null;
+        try
+        {
+            // A replaced pack keeps its way of writing the title, which the progress is saved under.
+            var title = ResearchDraft.Replaced(Draft.Title, Packs)?.Title ?? Draft.Title;
+            var texts = Draft.Texts;
+            var pack = await Task.Run(() => ResearchBuilder.Build(title, texts));
+            await OnStart.InvokeAsync(pack);
+        }
+        catch (InvalidDataException e)
+        {
+            note = e.Message;
+        }
+        finally
+        {
+            building = false;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Brings the list into view after reading, however small the window is.
+        if (showSources && Draft.Sources.Count > 0)
+        {
+            showSources = false;
+            await heading.FocusAsync();
+        }
+    }
+
+    private static string? Already(IReadOnlyList<string> names) =>
+        names.Count == 0 ? null : $"Already added:\n{string.Join('\n', names)}";
+
+    private static string Characters(int count) =>
+        $"{count.ToString("N0", CultureInfo.InvariantCulture)} characters";
+}

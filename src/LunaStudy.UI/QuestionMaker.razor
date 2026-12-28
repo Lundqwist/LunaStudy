@@ -97,8 +97,8 @@ else
 
     @if (result.New > 0)
     {
-        <p>Saving writes a research file where you choose. The questions are also added to "@job.Title" in LunaStudy, in
-            place of the earlier version. Your progress is kept.</p>
+        <p>Saving writes a research file where you choose. The questions are also added to LunaStudy as "@job.Title",
+            in place of any earlier version with that title. Progress is kept.</p>
     }
     @if (note is not null)
     {
@@ -180,7 +180,7 @@ else
         try
         {
             Library.Import(title, data);
-            message = $"Saved as {name}. \"{title}\" in LunaStudy now has the new questions, in place of the earlier version. Your progress is kept.";
+            message = $"Saved as {name}. \"{title}\" in LunaStudy now has the new questions, in place of any earlier version. Progress is kept.";
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
         {

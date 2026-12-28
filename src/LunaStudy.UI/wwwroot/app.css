@@ -94,6 +94,24 @@ button.quiet { border-color: var(--navy-light); color: var(--text-muted); }
 select { max-width: 100%; background: var(--navy-deep); padding: 0.35rem 0.6rem; border-color: var(--navy-light); }
 label.field { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 100%; gap: 0.25rem; color: var(--gold); font-size: 0.9rem; }
 
+input, textarea {
+  width: 100%; font: inherit; color: var(--text); background: var(--navy-deep);
+  border: 1px solid var(--navy-light); border-radius: 4px; padding: 0.45rem 0.7rem;
+}
+textarea { resize: vertical; }
+input:disabled, textarea:disabled { opacity: 0.45; }
+
+.sources { list-style: none; padding: 0; margin: 0 0 1.25rem; }
+.sources li {
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  padding: 0.75rem 1rem; margin-bottom: 0.5rem;
+  background: var(--panel); border: 1px solid var(--navy-light); border-radius: 4px;
+}
+.sources li.failed { border-color: var(--wrong); }
+.sources div { display: grid; min-width: 0; }
+.sources button { flex: none; min-height: 44px; }
+.problem { color: var(--wrong); }
+
 .moons { display: flex; gap: 0.6rem; margin: 0.5rem 0; }
 .moon { width: 2rem; height: 2rem; border-radius: 50%; border: 1px solid var(--gold); }
 .moon.full { background: radial-gradient(circle at 35% 35%, #f3e2bd, #c9a36b); }
